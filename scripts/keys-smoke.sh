@@ -55,7 +55,8 @@ check "expired" 401 "$(code -H "$(k "$(key N0KEY heartbeat "{\"exp\":$(( $(date 
 check "wrong typ (an access token dressed as a key)" 401 "$(code -H "$(k "$(key N0KEY heartbeat '{"typ":"JWT"}')")" -X POST $B/api/v1/gateways/$GW/heartbeat)"
 check "token_use not api_key" 401 "$(code -H "$(k "$(key N0KEY heartbeat '{"token_use":"access"}')")" -X POST $B/api/v1/gateways/$GW/heartbeat)"
 check "an ormk_ key without the prefix is not a sign-in token" 401 "$(code -H "Authorization: Bearer ${R#ormk_}" $B/api/v1/me/gateways)"
-check "the account isn't known yet: gateways refused" 403 "$(code -H "$(k "$(key N0KEO gateways:read)")" $B/api/v1/me/gateways)"
+check "retired orms_ key: friendly 401" "retired" "$(curl -s -H 'x-api-key: orms_abc' -X POST $B/api/v1/gateways/$GW/heartbeat | jq -r '.error' | grep -o retired)"
+check "an account unknown here and at Accounts: gateways refused" 403 "$(code -H "$(k "$(key N0KEO gateways:read)")" $B/api/v1/me/gateways)"
 
 say "bans and revocation"
 check "user.banned" 200 "$(hook user.banned '{"sub":"sub-N0KEY","banned":true}')"

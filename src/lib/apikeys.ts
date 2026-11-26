@@ -68,6 +68,8 @@ export async function pruneKeys(): Promise<void> {
   await q(`DELETE FROM revoked_key WHERE exp < now() - interval '1 hour'`);
   // A renewal may arrive after its old key expired (watcher offline); keep the tombstone a while.
   await q(`DELETE FROM watcher_key WHERE key_exp < now() - interval '30 days'`);
+  // Deleted accounts' tokens and keys are long dead by then.
+  await q(`DELETE FROM account_tombstone WHERE deleted_at < now() - interval '30 days'`);
 }
 
 // ── Per-key rate limits (in memory; a key is one machine) ──────────────────────
@@ -146,7 +148,8 @@ export function startKeySync(): void {
     cursor: revocationCursor,
     log: (m, e) => console.error(`[keys] ${m}`, e instanceof Error ? e.message : (e ?? "")),
   });
-  void sync.start();
+  console.log(`[keys] revocation sync started: pull from ${issuer()} now and every 5 min, plus the key.revoked webhook`);
+  void sync.start().then(() => console.log("[keys] first revocation pull done (failures, if any, logged above)"));
 }
 
 /** Tests: forget in-memory state. */

@@ -61,6 +61,9 @@ check "user.deleted webhook" 200 "$(hook user.deleted '{"sub":"sub-N0IDB"}')"
 check "Accounts revokes the account's keys (key.revoked)" 200 "$(revoke "$(cat $T/N0IDB.jti)" sub-N0IDB)"
 check "keys revoked" 401 "$(code -H "x-api-key: $KB" -X POST $B/api/v1/gateways/$GB/heartbeat)"
 check "account removed from cache" 0 "$(psql "$DB" -Atc "SELECT count(*) FROM account_cache WHERE sub='sub-N0IDB'")"
+check "a token issued before the deletion doesn't bring it back" 0 "$(curl -s -o /dev/null -H @$T/N0IDB $B/api/v1/me; psql "$DB" -Atc "SELECT count(*) FROM account_cache WHERE sub='sub-N0IDB'")"
+check "nor does a late user.updated" 0 "$(hook user.updated '{"sub":"sub-N0IDB","callsign":"N0IDB"}' >/dev/null; psql "$DB" -Atc "SELECT count(*) FROM account_cache WHERE sub='sub-N0IDB'")"
+check "tombstone recorded" 1 "$(psql "$DB" -Atc "SELECT count(*) FROM account_tombstone WHERE sub='sub-N0IDB'")"
 
 psql "$DB" -qc "DELETE FROM gateway WHERE id='$GB'" >/dev/null
 forget N0IDA N0IDM N0IDX N0IDB

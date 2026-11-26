@@ -337,3 +337,12 @@ export const watcherKey = pgTable("watcher_key", {
   foreignKey({ columns: [t.watcherId], foreignColumns: [watcher.id], name: "watcher_key_watcher_id_fkey" }).onDelete("cascade"),
   index("watcher_key_watcher").on(t.watcherId),
 ]);
+
+/**
+ * Accounts deleted in openRMS-Accounts (user.deleted). A still-valid access token (up to 15 min)
+ * or a late lookup must not recreate the account's cache row. Pruned after 30 days.
+ */
+export const accountTombstone = pgTable("account_tombstone", {
+  sub: text().primaryKey(),
+  deletedAt: ts("deleted_at").defaultNow().notNull(),
+});

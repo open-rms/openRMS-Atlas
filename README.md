@@ -28,8 +28,8 @@ pnpm test                     # unit tests, including the real `pat` binary when
 # Smoke tests use a local test issuer instead of Accounts (trusted only in development):
 pnpm exec tsx --env-file=.env scripts/dev-issuer.ts &   # :8799
 scripts/smoke.sh              # gateways, keys, heartbeats, compat feed, claims, clubs (32)
-scripts/keys-smoke.sh         # API keys: route × credential, scopes, denylist, bans, staff, RFC 9728 (43)
-scripts/identity-smoke.sh     # tokens, staff permissions, webhooks, bans, callsign changes (32)
+scripts/keys-smoke.sh         # API keys: route × credential, scopes, denylist, bans, staff, RFC 9728 (44)
+scripts/identity-smoke.sh     # tokens, staff permissions, webhooks, bans, callsign changes, deletion (35)
 scripts/watch-smoke.sh        # watcher keys, renewal, ingest, callsign list, moderation (32)
 scripts/watch-b-smoke.sh      # sightings, heardOnAir, contributors (17)
 scripts/watch-c-smoke.sh      # events, live stream, client-callsign privacy (15)
@@ -78,7 +78,9 @@ expected.
   accounts used inside queries (dedupe, club verification, sightings `confirmed`, contributors)
   and checked on every write (bans, club membership). Fed by webhooks, by each caller's own
   token (only when newer than the cache, so a webhook removal beats an older token), and by a
-  timed reconcile over Accounts' service API.
+  timed reconcile over Accounts' service API. An account not cached yet is looked up there on
+  first use (at most once a minute). Deleted accounts leave a 30-day tombstone so nothing
+  recreates them.
 - A gateway's base callsign must be the caller's callsign or one of their clubs' (any SSID).
   Staff with `gateway:edit-any` are exempt.
 - **API keys** (`ormk_`) are minted at openRMS Accounts and verified here offline

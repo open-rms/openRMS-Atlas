@@ -59,3 +59,27 @@ describe("batched last-use report", () => {
     expect(await flushKeyUse()).toBe(0);
   });
 });
+
+describe("looking up an uncached account at Accounts", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  it("asks at most once a minute per account, found or not", async () => {
+    const { fillFromAccounts, resetLookups } = await import("../src/accounts/lookup.js");
+    const { env } = await import("../src/env.js");
+    const saved = { id: env.ACCOUNTS_CLIENT_ID, secret: env.ACCOUNTS_CLIENT_SECRET };
+    Object.assign(env, { ACCOUNTS_CLIENT_ID: "test-client", ACCOUNTS_CLIENT_SECRET: "test-secret" });
+    resetLookups();
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (url.endsWith("/oauth2/token")) return Response.json({ access_token: "t", expires_in: 600 });
+      calls.push(url);
+      return new Response("{}", { status: 404 });
+    }));
+    const t = 5_000_000;
+    expect(await fillFromAccounts("nobody", t)).toBe(false);
+    expect(await fillFromAccounts("nobody", t + 30_000)).toBe(false);
+    expect(calls.length).toBe(1);
+    await fillFromAccounts("nobody", t + 61_000);
+    expect(calls.length).toBe(2);
+    Object.assign(env, { ACCOUNTS_CLIENT_ID: saved.id, ACCOUNTS_CLIENT_SECRET: saved.secret });
+  });
+});

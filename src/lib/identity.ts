@@ -8,7 +8,8 @@ import type { Context, MiddlewareHandler } from "hono";
 import { bearerToken, KEY_PREFIX, TokenError, verifyBearer, type AccessClaims, type ClubRole } from "@openrms/service-auth";
 import { q, tx } from "../db/pool.js";
 import { env } from "../env.js";
-import { isRevoked, noteKeyUse, rateLimit, type KeyScope } from "./apikeys.js";
+import { isRevoked, keysManageUrl, noteKeyUse, rateLimit, type KeyScope } from "./apikeys.js";
+import { fillFromAccounts } from "../accounts/lookup.js";
 
 export interface Viewer {
   sub: string;
@@ -45,6 +46,8 @@ async function refreshFromClaims(c: AccessClaims) {
   if (!c.callsign) return;
   const iat = new Date((c.iat ?? Math.floor(Date.now() / 1000)) * 1000);
   await tx(async (db) => {
+    // Deleted in Accounts: a token issued before the deletion must not bring the row back.
+    if ((await db.query(`SELECT 1 FROM account_tombstone WHERE sub = $1`, [c.sub])).rowCount) return;
     const cur = await db.query<{ updated_at: Date }>(`SELECT updated_at FROM account_cache WHERE sub = $1 FOR UPDATE`, [c.sub]);
     if (cur.rows[0] && cur.rows[0].updated_at > iat) return;
     // Another account may still hold this callsign in a stale cache row (callsign moved): free it.
@@ -80,12 +83,19 @@ async function refreshFromClaims(c: AccessClaims) {
   });
 }
 
-/** The presented credential: `Authorization: Bearer`, or `x-api-key` carrying an `ormk_` key. */
+/** The presented credential: `Authorization: Bearer`, or an API key in `x-api-key`. */
 function presented(c: Context): string | null {
-  const bearer = bearerToken(c.req.header("authorization"));
-  if (bearer) return bearer;
-  const x = c.req.header("x-api-key")?.trim();
-  return x?.startsWith(KEY_PREFIX) ? x : null;
+  return bearerToken(c.req.header("authorization")) ?? (c.req.header("x-api-key")?.trim() || null);
+}
+
+/** Read the cache row for `sub`; on a miss, look the account up at Accounts once (rate-limited). */
+async function cachedAccount(sub: string) {
+  const read = () => q<{ callsign: string; callsign_verified: boolean; banned: boolean; name: string | null }>(
+    `SELECT callsign, callsign_verified, banned, name FROM account_cache WHERE sub = $1`, [sub],
+  );
+  const { rows } = await read();
+  if (rows[0] || !(await fillFromAccounts(sub))) return rows[0];
+  return (await read()).rows[0];
 }
 
 async function clubsOf(sub: string) {
@@ -102,16 +112,17 @@ export async function callerFrom(c: Context): Promise<Caller | null> {
   if (cached !== undefined) return cached;
   const token = presented(c);
   if (!token) return null;
+  if (token.startsWith("orms_") || token.startsWith("ormsw_")) {
+    throw new TokenError(`Atlas API keys (orms_/ormsw_) are retired; create a key at ${keysManageUrl()}`, "invalid");
+  }
+  if (!token.startsWith(KEY_PREFIX) && !token.includes(".")) throw new TokenError("not an openRMS access token or API key (ormk_…)", "invalid");
   const b = await verifyBearer(token, { audience: env.OPENRMS_AUDIENCE, issuers, isRevoked });
   let caller: Caller;
   if (b.kind === "key") {
     // A key's claims are as old as the key (up to a year): its callsign is display-only, and it
     // never refreshes the cache or carries a role. Everything comes from the account cache.
     const k = b.claims;
-    const { rows } = await q<{ callsign: string; callsign_verified: boolean; banned: boolean; name: string | null }>(
-      `SELECT callsign, callsign_verified, banned, name FROM account_cache WHERE sub = $1`, [k.sub],
-    );
-    const acct = rows[0];
+    const acct = await cachedAccount(k.sub);
     if (acct?.banned) throw new TokenError("account is banned", "invalid");
     caller = {
       viewer: {
@@ -123,10 +134,7 @@ export async function callerFrom(c: Context): Promise<Caller | null> {
   } else {
     const claims = b.claims;
     await refreshFromClaims(claims);
-    const { rows } = await q<{ callsign: string; callsign_verified: boolean; banned: boolean; name: string | null }>(
-      `SELECT callsign, callsign_verified, banned, name FROM account_cache WHERE sub = $1`, [claims.sub],
-    );
-    const acct = rows[0];
+    const acct = await cachedAccount(claims.sub);
     if (acct?.banned) throw new TokenError("account is banned", "invalid");
     caller = {
       viewer: {
@@ -198,7 +206,7 @@ export function requireViewer(opts: { keyScopes?: readonly KeyScope[]; needCalls
       if (r) return r;
     }
     if (needCallsign && !caller.viewer.callsign) {
-      return c.json({ error: caller.key ? "the key's account isn't known here yet; sign in to the site once" : "this token has no callsign claim; request the callsign scope" }, 403);
+      return c.json({ error: caller.key ? "the key's account couldn't be looked up at openRMS Accounts; try again in a minute" : "this token has no callsign claim; request the callsign scope" }, 403);
     }
     c.set("viewer", caller.viewer);
     c.set("key", caller.key);

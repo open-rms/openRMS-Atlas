@@ -4,7 +4,7 @@ import { q, tx } from "../db/pool.js";
 import { env } from "../env.js";
 import { invalidateDirectory } from "../data.js";
 
-interface RemoteUser {
+export interface RemoteUser {
   sub: string; name: string | null; callsign: string; callsign_verified: boolean; callsign_verified_method: string | null;
   role: string; banned: boolean; clubs: { id: string; callsign: string; role: string; verified: boolean }[];
 }
@@ -33,6 +33,38 @@ export async function serviceToken(scope = ""): Promise<string> {
   return t.value;
 }
 
+/** Write one account from Accounts' service API into the cache (skipped if deleted here). */
+export async function upsertRemoteUser(u: RemoteUser): Promise<void> {
+  await tx(async (db) => {
+    if ((await db.query(`SELECT 1 FROM account_tombstone WHERE sub = $1`, [u.sub])).rowCount) return;
+    await db.query(`UPDATE account_cache SET callsign = callsign || '~' || sub WHERE callsign = $1 AND sub <> $2`, [u.callsign, u.sub]);
+    await db.query(
+      `INSERT INTO account_cache (sub, callsign, callsign_verified, callsign_verified_method, name, role, banned, updated_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7, now())
+       ON CONFLICT (sub) DO UPDATE SET callsign = EXCLUDED.callsign, callsign_verified = EXCLUDED.callsign_verified,
+         callsign_verified_method = EXCLUDED.callsign_verified_method, name = EXCLUDED.name, role = EXCLUDED.role,
+         banned = EXCLUDED.banned, updated_at = now()`,
+      [u.sub, u.callsign, u.callsign_verified, u.callsign_verified_method, u.name, u.role, u.banned],
+    );
+    for (const c of u.clubs ?? []) {
+      await db.query(`UPDATE account_club SET callsign = callsign || '~' || id WHERE callsign = $1 AND id <> $2`, [c.callsign, c.id]);
+      await db.query(
+        `INSERT INTO account_club (id, callsign, name, verified, updated_at) VALUES ($1,$2,$2,$3, now())
+         ON CONFLICT (id) DO UPDATE SET callsign = EXCLUDED.callsign, verified = EXCLUDED.verified, updated_at = now()`,
+        [c.id, c.callsign, c.verified],
+      );
+    }
+    await db.query(`DELETE FROM account_club_member WHERE sub = $1 AND NOT (club_id = ANY($2))`, [u.sub, (u.clubs ?? []).map((c) => c.id)]);
+    for (const c of u.clubs ?? []) {
+      await db.query(
+        `INSERT INTO account_club_member (club_id, sub, role, updated_at) VALUES ($1,$2,$3, now())
+         ON CONFLICT (club_id, sub) DO UPDATE SET role = EXCLUDED.role, updated_at = now()`,
+        [c.id, u.sub, c.role],
+      );
+    }
+  });
+}
+
 export async function reconcileAccounts(): Promise<number> {
   const { rows } = await q<{ value: string }>(`SELECT value FROM site_setting WHERE key = 'accounts_reconciled_at'`);
   const since = rows[0]?.value ?? "1970-01-01T00:00:00Z";
@@ -42,35 +74,7 @@ export async function reconcileAccounts(): Promise<number> {
   });
   if (!res.ok) throw new Error(`Accounts users: HTTP ${res.status}`);
   const { users } = (await res.json()) as { users: RemoteUser[] };
-  for (const u of users) {
-    await tx(async (db) => {
-      await db.query(`UPDATE account_cache SET callsign = callsign || '~' || sub WHERE callsign = $1 AND sub <> $2`, [u.callsign, u.sub]);
-      await db.query(
-        `INSERT INTO account_cache (sub, callsign, callsign_verified, callsign_verified_method, name, role, banned, updated_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7, now())
-         ON CONFLICT (sub) DO UPDATE SET callsign = EXCLUDED.callsign, callsign_verified = EXCLUDED.callsign_verified,
-           callsign_verified_method = EXCLUDED.callsign_verified_method, name = EXCLUDED.name, role = EXCLUDED.role,
-           banned = EXCLUDED.banned, updated_at = now()`,
-        [u.sub, u.callsign, u.callsign_verified, u.callsign_verified_method, u.name, u.role, u.banned],
-      );
-      for (const c of u.clubs ?? []) {
-        await db.query(`UPDATE account_club SET callsign = callsign || '~' || id WHERE callsign = $1 AND id <> $2`, [c.callsign, c.id]);
-        await db.query(
-          `INSERT INTO account_club (id, callsign, name, verified, updated_at) VALUES ($1,$2,$2,$3, now())
-           ON CONFLICT (id) DO UPDATE SET callsign = EXCLUDED.callsign, verified = EXCLUDED.verified, updated_at = now()`,
-          [c.id, c.callsign, c.verified],
-        );
-      }
-      await db.query(`DELETE FROM account_club_member WHERE sub = $1 AND NOT (club_id = ANY($2))`, [u.sub, (u.clubs ?? []).map((c) => c.id)]);
-      for (const c of u.clubs ?? []) {
-        await db.query(
-          `INSERT INTO account_club_member (club_id, sub, role, updated_at) VALUES ($1,$2,$3, now())
-           ON CONFLICT (club_id, sub) DO UPDATE SET role = EXCLUDED.role, updated_at = now()`,
-          [c.id, u.sub, c.role],
-        );
-      }
-    });
-  }
+  for (const u of users) await upsertRemoteUser(u);
   // Clubs: names, verification, and deletions missed by webhooks (GET /api/v1/clubs lists every club).
   const cr = await fetch(`${issuer()}/api/v1/clubs`, { headers: { Authorization: `Bearer ${await serviceToken()}` } });
   if (cr.ok) {

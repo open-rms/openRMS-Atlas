@@ -2,6 +2,19 @@
 
 Notable changes to the Atlas API and feeds. The contract lives in openRMS-Spec `atlas/`.
 
+## 2026-11-26 (API keys, follow-up)
+
+### Fixed
+- A key or token from an account Atlas hasn't cached yet (e.g. signed up, then linked a watcher
+  by device flow without opening the site) no longer gets 403: Atlas looks the account up at
+  Accounts (`GET /api/v1/users/{sub}`, scope `accounts.read`), at most once a minute per account.
+- `user.deleted` now leaves a tombstone (migration 0007 `account_tombstone`, kept 30 days), so a
+  token issued before the deletion, or a late `user.updated`, can't recreate the cache row.
+
+### Changed
+- A retired `orms_`/`ormsw_` key gets a 401 naming the Accounts keys page instead of "not a JWT".
+- Startup logs when the key revocation sync starts and after its first pull.
+
 ## 2026-11-26 (API keys from Accounts)
 
 ### Changed (breaking)

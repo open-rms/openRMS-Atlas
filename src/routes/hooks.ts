@@ -40,6 +40,8 @@ async function apply(e: AccountsEvent) {
       case "user.banned":
       case "user.unbanned": {
         const u = userOf(d);
+        // A late event for an account deleted since: don't recreate it.
+        if ((await db.query(`SELECT 1 FROM account_tombstone WHERE sub = $1`, [u.sub])).rowCount) break;
         const prev = await db.query<{ callsign: string }>(`SELECT callsign FROM account_cache WHERE sub = $1`, [u.sub]);
         // An account we don't know yet, sent without its callsign: leave it to the reconcile
         // rather than caching a half-empty row.
@@ -93,6 +95,7 @@ async function apply(e: AccountsEvent) {
         );
         await db.query(`DELETE FROM account_club_member WHERE sub = $1`, [u.sub]);
         await db.query(`DELETE FROM account_cache WHERE sub = $1`, [u.sub]);
+        await db.query(`INSERT INTO account_tombstone (sub) VALUES ($1) ON CONFLICT DO NOTHING`, [u.sub]);
         break;
       }
       case "club.created":

@@ -1,6 +1,8 @@
 // Accounts webhooks (identity.md §7): keep the local account cache current and apply the
 // Atlas-side effects of identity changes. Each event id is applied once.
 import { Hono } from "hono";
+import { randomBytes } from "node:crypto";
+import type { PoolClient } from "pg";
 import { verifyWebhook, type AccountsEvent } from "@openrms/service-auth";
 import { storeRevoked } from "../lib/apikeys.js";
 import { q, tx } from "../db/pool.js";
@@ -28,6 +30,57 @@ const memberOf = (d: Record<string, unknown>): MemberData => ({
   sub: String(d.sub ?? (d.user as UserData | undefined)?.sub ?? ""),
   role: (d.role as string | undefined) ?? "member",
 });
+
+const PERSONAL = ["callsign", "name", "email"];
+
+/**
+ * A deleted account (identity.md §4c): delete what was theirs, pseudonymise the staff trail,
+ * keep the public record. Kept: Winlink listings (claim released, owner-only details cleared),
+ * club listings (the club owns them), callsign opt-outs (a request about a callsign). The raw
+ * sub survives only in account_tombstone, for ACCOUNT_TOMBSTONE_DAYS.
+ */
+export async function forgetAccount(db: PoolClient, sub: string): Promise<void> {
+  const alias = `deleted:${randomBytes(4).toString("hex")}`; // random, stable within this deletion
+  // Their own listings and watchers go, with channels, uploaded events and key bindings (cascade).
+  await db.query(`DELETE FROM gateway WHERE source = 'openrms' AND owner_sub = $1 AND owner_club_id IS NULL`, [sub]);
+  await db.query(`DELETE FROM watcher WHERE owner_sub = $1`, [sub]);
+  await db.query(`DELETE FROM watcher_key WHERE owner_sub = $1`, [sub]);
+  // Winlink claims: released, owner-only details cleared; the listing itself is Winlink's record.
+  await db.query(
+    `UPDATE gateway SET owner_sub = NULL, claimed_at = NULL, owner_comments = '', software = NULL, emcomm = '{}'::jsonb
+      WHERE source = 'winlink' AND owner_sub = $1 AND owner_club_id IS NULL`,
+    [sub],
+  );
+  // Club listings and club claims stay with the club; only the member link goes.
+  await db.query(`UPDATE gateway SET owner_sub = NULL WHERE owner_sub = $1 AND owner_club_id IS NOT NULL`, [sub]);
+  await db.query(`DELETE FROM api_key WHERE owner_sub = $1`, [sub]);
+  // Staff trail kept, pseudonymised; reports kept without the reporter.
+  const { rows } = await db.query<{ id: number; actor_sub: string | null; target: string | null; detail: string | null }>(
+    `SELECT id, actor_sub, target, detail FROM audit_log WHERE actor_sub = $1 OR target = $1 OR strpos(detail, $1) > 0`, [sub],
+  );
+  for (const r of rows) {
+    let detail = r.detail;
+    if (detail) {
+      try {
+        const o = JSON.parse(detail);
+        if (o && typeof o === "object" && !Array.isArray(o)) for (const k of PERSONAL) delete o[k];
+        detail = JSON.stringify(o);
+      } catch { /* plain text */ }
+      detail = detail.split(sub).join(alias);
+    }
+    await db.query(`UPDATE audit_log SET actor_sub = $2, target = $3, detail = $4 WHERE id = $1`, [
+      r.id, r.actor_sub === sub ? alias : r.actor_sub, r.target === sub ? alias : r.target, detail,
+    ]);
+  }
+  await db.query(`UPDATE abuse_report SET reporter_sub = NULL WHERE reporter_sub = $1`, [sub]);
+  await db.query(`UPDATE site_setting SET updated_by_sub = $2 WHERE updated_by_sub = $1`, [sub, alias]);
+  await db.query(`UPDATE callsign_optout SET created_by_sub = $2 WHERE created_by_sub = $1`, [sub, alias]);
+  // The denylist must keep refusing their keys until exp; it only needs the jti.
+  await db.query(`UPDATE revoked_key SET sub = $2 WHERE sub = $1`, [sub, alias]);
+  await db.query(`DELETE FROM account_club_member WHERE sub = $1`, [sub]);
+  await db.query(`DELETE FROM account_cache WHERE sub = $1`, [sub]);
+  await db.query(`INSERT INTO account_tombstone (sub) VALUES ($1) ON CONFLICT DO NOTHING`, [sub]);
+}
 
 async function apply(e: AccountsEvent) {
   await tx(async (db) => {
@@ -80,22 +133,7 @@ async function apply(e: AccountsEvent) {
         break;
       }
       case "user.deleted": {
-        const u = userOf(d);
-        // Accounts revokes the account's keys too (key.revoked); unbind its watchers now.
-        await db.query(`DELETE FROM watcher_key WHERE owner_sub = $1`, [u.sub]);
-        await db.query(`UPDATE watcher SET disabled = true, disabled_reason = 'account deleted' WHERE owner_sub = $1`, [u.sub]);
-        await db.query(
-          `UPDATE gateway SET hidden = true, hidden_reason = 'owner account deleted' WHERE source = 'openrms' AND owner_sub = $1 AND owner_club_id IS NULL`,
-          [u.sub],
-        );
-        await db.query(
-          `UPDATE gateway SET owner_sub = NULL, claimed_at = NULL, owner_comments = '', software = NULL, emcomm = '{}'::jsonb
-            WHERE source = 'winlink' AND owner_sub = $1 AND owner_club_id IS NULL`,
-          [u.sub],
-        );
-        await db.query(`DELETE FROM account_club_member WHERE sub = $1`, [u.sub]);
-        await db.query(`DELETE FROM account_cache WHERE sub = $1`, [u.sub]);
-        await db.query(`INSERT INTO account_tombstone (sub) VALUES ($1) ON CONFLICT DO NOTHING`, [u.sub]);
+        await forgetAccount(db, userOf(d).sub);
         break;
       }
       case "club.created":

@@ -34,6 +34,7 @@ scripts/watch-smoke.sh        # watcher keys, renewal, ingest, callsign list, mo
 scripts/watch-b-smoke.sh      # sightings, heardOnAir, contributors (17)
 scripts/watch-c-smoke.sh      # events, live stream, client-callsign privacy (15)
 scripts/watch-d-smoke.sh      # linking a watch:ingest key to a watcher (13)
+scripts/deletion-smoke.sh     # account deletion: deleted, kept, pseudonymised (15)
 scripts/servicecode-smoke.sh  # custom service codes, unlisted visibility, staff promotion, search demand (34)
 ```
 
@@ -79,8 +80,8 @@ expected.
   and checked on every write (bans, club membership). Fed by webhooks, by each caller's own
   token (only when newer than the cache, so a webhook removal beats an older token), and by a
   timed reconcile over Accounts' service API. An account not cached yet is looked up there on
-  first use (at most once a minute). Deleted accounts leave a 30-day tombstone so nothing
-  recreates them.
+  first use (at most once a minute). Deleted accounts leave a tombstone for
+  `ACCOUNT_TOMBSTONE_DAYS` (7) so nothing recreates them.
 - A gateway's base callsign must be the caller's callsign or one of their clubs' (any SSID).
   Staff with `gateway:edit-any` are exempt.
 - **API keys** (`ormk_`) are minted at openRMS Accounts and verified here offline
@@ -106,7 +107,8 @@ expected.
   claims; `club.member_removed` ends that member's access at once.
 - A callsign change (`user.updated`) hides the account's personal listings under the old
   callsign and releases its personal Winlink claims; `user.banned` blocks its API use and keys;
-  `user.deleted` unlinks its watchers' keys and hides its listings (Accounts revokes the keys).
+  `user.deleted` deletes its own listings and watchers (with their events), releases its Winlink
+  claims, and pseudonymises its staff audit trail (identity.md §4c; Accounts revokes the keys).
 - The Winlink import refuses a response that is empty or less than half the previous run
   (`pnpm cli import-winlink --force` overrides).
 - Compat feed: Mercury, XARA and Data2G appear as `VARA` under service codes `MERCURY`, `XARA` and `DATA2G` (never `PUBLIC`). The Winlink import requests those codes too.

@@ -2,13 +2,24 @@
 
 Notable changes to the Atlas API and feeds. The contract lives in openRMS-Spec `atlas/`.
 
+## 2026-11-26 (account deletion)
+
+### Changed (behavior)
+- `user.deleted` (identity.md §4c): the account's own openRMS listings and watchers are deleted
+  (with channels, uploaded events and key bindings), not hidden or disabled. Winlink listings stay
+  with the claim released and owner-only details cleared; club listings stay with the club.
+  Staff audit entries, settings and opt-outs keep a random `deleted:…` pseudonym instead of the
+  sub (callsign, name and email removed from audit details); abuse reports lose the reporter;
+  denylist rows keep refusing the account's keys under the pseudonym. Callsign opt-outs stay.
+- The tombstone is kept `ACCOUNT_TOMBSTONE_DAYS` (default 7), the only place the raw sub survives.
+
 ## 2026-11-26 (API keys, follow-up)
 
 ### Fixed
 - A key or token from an account Atlas hasn't cached yet (e.g. signed up, then linked a watcher
   by device flow without opening the site) no longer gets 403: Atlas looks the account up at
   Accounts (`GET /api/v1/users/{sub}`, scope `accounts.read`), at most once a minute per account.
-- `user.deleted` now leaves a tombstone (migration 0007 `account_tombstone`, kept 30 days), so a
+- `user.deleted` now leaves a tombstone (migration 0007 `account_tombstone`), so a
   token issued before the deletion, or a late `user.updated`, can't recreate the cache row.
 
 ### Changed

@@ -26,6 +26,11 @@ const schema = z.object({
   ACCOUNTS_CLIENT_ID: z.string().optional(),
   ACCOUNTS_CLIENT_SECRET: z.string().optional(),
   ACCOUNTS_RECONCILE_MINUTES: z.coerce.number().min(1).default(10),
+  /**
+   * Days a deleted account's sub is kept (account_tombstone) so a token issued before the
+   * deletion, or a retried webhook, can't recreate it. The only place the raw sub survives.
+   */
+  ACCOUNT_TOMBSTONE_DAYS: z.coerce.number().int().min(1).default(7),
 
   /** Your own api.winlink.org access key. Never reuse a key issued to another program. */
   WINLINK_API_KEY: z.string().optional(),

@@ -340,7 +340,7 @@ export const watcherKey = pgTable("watcher_key", {
 
 /**
  * Accounts deleted in openRMS-Accounts (user.deleted). A still-valid access token (up to 15 min)
- * or a late lookup must not recreate the account's cache row. Pruned after 30 days.
+ * or a late lookup must not recreate the account's cache row. Pruned after ACCOUNT_TOMBSTONE_DAYS (7).
  */
 export const accountTombstone = pgTable("account_tombstone", {
   sub: text().primaryKey(),

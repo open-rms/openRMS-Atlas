@@ -68,8 +68,8 @@ export async function pruneKeys(): Promise<void> {
   await q(`DELETE FROM revoked_key WHERE exp < now() - interval '1 hour'`);
   // A renewal may arrive after its old key expired (watcher offline); keep the tombstone a while.
   await q(`DELETE FROM watcher_key WHERE key_exp < now() - interval '30 days'`);
-  // Deleted accounts' tokens and keys are long dead by then.
-  await q(`DELETE FROM account_tombstone WHERE deleted_at < now() - interval '30 days'`);
+  // Deleted accounts: tokens (15 min) and webhook retries are long over by then.
+  await q(`DELETE FROM account_tombstone WHERE deleted_at < now() - make_interval(days => $1)`, [env.ACCOUNT_TOMBSTONE_DAYS]);
 }
 
 // ── Per-key rate limits (in memory; a key is one machine) ──────────────────────

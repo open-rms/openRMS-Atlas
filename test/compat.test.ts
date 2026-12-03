@@ -41,7 +41,8 @@ describe("Winlink mode parsing", () => {
     expect(unknown).toEqual([]);
   });
   it("treats VARA + service code MERCURY as Mercury", () => {
-    expect(parseWinlinkModes("VARA", "MERCURY")).toEqual({ modem: "mercury", variant: null });
+    expect(parseWinlinkModes("VARA", "MERCURY")).toEqual({ modem: "mercury", variant: "2300" });
+    expect(parseWinlinkModes("VARA 500", "MERCURY")).toEqual({ modem: "mercury", variant: "500" });
     expect(parseWinlinkModes("VARA 2750", "PUBLIC")).toEqual({ modem: "vara-hf", variant: "2750" });
     expect(parseWinlinkModes("VARA FM WIDE", "PUBLIC")).toEqual({ modem: "vara-fm", variant: "WIDE" });
   });
@@ -106,6 +107,13 @@ describe("compat feed", () => {
     const both = toWinlinkStatus([xd], { ...query, serviceCodes: ["PUBLIC", "XARA", "DATA2G"] }, fixtureNow).Gateways[0]!.GatewayChannels;
     expect(both.map((c) => [c.SupportedModes, c.Mode, c.ServiceCode])).toEqual([
       ["VARA", 9006, "XARA"], ["VARA FM WIDE", 9006, "XARA"], ["VARA 500", 9002, "DATA2G"], ["VARA", 9002, "DATA2G"]]);
+  });
+
+  it("carries a Mercury channel's bandwidth into the feed", () => {
+    const gw = fromWinlink(fixture)[0]!;
+    const channels = [null, "500", "2300", "2750"].map((variant): ChannelView => ({ ...gw.channels[0]!, winlinkSupportedModes: null, modem: "mercury", variant, serviceCode: "PUBLIC" }));
+    const out = toWinlinkStatus([{ ...gw, source: "openrms", channels }], { ...query, serviceCodes: ["MERCURY"] }, fixtureNow).Gateways[0]!.GatewayChannels;
+    expect(out.map((c) => c.SupportedModes)).toEqual(["VARA", "VARA 500", "VARA", "VARA 2750"]);
   });
 
   it("passes Winlink-listed XARA and DATA2G channels through with their own codes", () => {

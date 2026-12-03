@@ -2,6 +2,13 @@
 
 Notable changes to the Atlas API and feeds. The contract lives in openRMS-Spec `atlas/`.
 
+## Unreleased
+
+### Changed (behavior)
+- Mercury channels can state a bandwidth (variants 500, 2300, 2750; default 2300). The compat feed
+  sends `VARA 500` / `VARA 2750` for owner listings that set one. Winlink imports now record the
+  variant too; channels without one stay plain `VARA`.
+
 ## 2026-11-26 (account deletion)
 
 ### Changed (behavior)

@@ -152,13 +152,15 @@ export const MODEMS: Modem[] = [
   {
     id: "mercury",
     label: "Mercury",
-    variants: [],
+    // Session bandwidth in Hz, the values of its VARA-style BW command.
+    variants: ["500", "2300", "2750"],
+    defaultVariant: "2300",
     band: "hf",
     homepage: "https://github.com/Rhizomatica/mercury",
     winlinkNative: false,
     // Mercury speaks the VARA host protocol, so Pat's VARA HF transport drives it.
     // Same convention Mercury gateways use on Winlink: VARA + service code MERCURY.
-    compat: () => ({ supportedModes: "VARA", mode: OPENRMS_MODE_CODES.mercury, serviceCode: "MERCURY" }),
+    compat: (v) => ({ supportedModes: !v || v === "2300" ? "VARA" : `VARA ${v}`, mode: OPENRMS_MODE_CODES.mercury, serviceCode: "MERCURY" }),
   },
   {
     id: "xara",
@@ -254,7 +256,7 @@ export function parseWinlinkModes(
   }
   if (/^VARA/i.test(s)) {
     const bw = rest(/^VARA/i);
-    if (code === "MERCURY") return { modem: "mercury", variant: null };
+    if (code === "MERCURY") return { modem: "mercury", variant: bw ?? "2300" };
     if (code === "XARA") return { modem: "xara", variant: bw ?? "2300" };
     // Data2G variants are its bandwidth caps; VARA 2750 listings mean full width (2400).
     if (code === "DATA2G") return { modem: "data2g", variant: bw === "500" ? "500" : "2400" };

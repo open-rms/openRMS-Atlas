@@ -65,6 +65,9 @@ export const gatewayInput = z
 
 export type GatewayInput = z.infer<typeof gatewayInput>;
 
+/** PUT /me/gateways/{id}/channels: the whole channel list, merged by (frequency, modem, variant). */
+export const channelsInput = z.object({ channels: z.array(channelInput).min(1).max(64) });
+
 /** What a sysop may add to a claimed Winlink listing. Channels and location stay Winlink's. */
 export const claimDetailsInput = z.object({
   comments: text(1000).default(""),

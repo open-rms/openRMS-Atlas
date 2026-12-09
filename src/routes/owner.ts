@@ -11,7 +11,8 @@ import { optionalViewer, requireKey, requireSignedIn, requireViewer, type Viewer
 import { accountsKeys, keysConfigured, keysManageUrl, type KeyScope } from "../lib/apikeys.js";
 import { can, permissionsOf, roleOf } from "../rbac.js";
 import { heartbeatWarnings } from "../lib/heartbeat.js";
-import { claimDetailsInput, gatewayInput, heartbeatInput, type GatewayInput } from "./validation.js";
+import { channelsInput, claimDetailsInput, gatewayInput, heartbeatInput, type GatewayInput } from "./validation.js";
+import { duplicateKey, planChannelSync, type ChannelRow, type ChannelValues } from "../lib/channelsync.js";
 
 export const ownerRoutes = new Hono<ViewerVars>();
 
@@ -27,6 +28,7 @@ export function meKeyScopes(method: string, path: string): KeyScope[] {
   if (p === "/me/gateways") return method === "GET" ? ["gateways:read"] : method === "POST" ? ["gateways:write"] : [];
   if (/^\/me\/gateways\/[^/]+$/.test(p)) return method === "PUT" || method === "DELETE" ? ["gateways:write"] : [];
   if (/^\/me\/gateways\/[^/]+\/details$/.test(p)) return method === "PUT" ? ["gateways:write"] : [];
+  if (/^\/me\/gateways\/[^/]+\/channels$/.test(p)) return method === "PUT" ? ["gateways:write"] : [];
   if (/^\/me\/gateways\/[^/]+\/confirm$/.test(p)) return method === "POST" ? ["heartbeat", "gateways:write"] : [];
   return [];
 }
@@ -200,6 +202,63 @@ async function ownedGateway(v: Viewer, id: string) {
   if (!isStaffEditor(v) && !(await canManageGateway(v, g))) return null;
   return g;
 }
+
+/**
+ * Sync a listing's channels without replacing the gateway (gateway software such as
+ * openrms-beacon). Matches on (frequency, modem, variant) and keeps ids; nothing else on the
+ * gateway changes, confirmed_at included. A repeat of the same body writes nothing.
+ */
+ownerRoutes.put("/me/gateways/:id/channels", async (c) => {
+  const v = c.get("viewer");
+  const wl = await winlinkRow(c.req.param("id"));
+  if (wl && (await claimedByCaller(v, wl))) {
+    return c.json({ error: "This is a Winlink listing: its channels come from Winlink's own list, so they can't be changed here. Change them in Winlink; they update here at the next import." }, 409);
+  }
+  const g = await ownedGateway(v, c.req.param("id"));
+  if (!g) return c.json({ error: "not found" }, 404);
+  const parsed = channelsInput.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: "invalid channels", issues: parsed.error.issues }, 400);
+  const wanted: ChannelValues[] = parsed.data.channels.map((ch) => ({
+    frequency_hz: ch.frequencyHz, modem: ch.modem, variant: ch.variant ?? null, modem_version: ch.modemVersion ?? null,
+    service_code: ch.serviceCode, extra_service_codes: ch.extraServiceCodes, operating_hours: ch.operatingHours, antenna: ch.antenna,
+    radio_range: ch.radioRange, gridsquare: ch.gridsquare ?? g.gridsquare, baud: ch.baud, notes: ch.notes,
+    compat_supported_modes: ch.compatSupportedModes ?? null,
+  }));
+  const dup = duplicateKey(wanted);
+  if (dup) return c.json({ error: `channel ${dup.replace(/\|$/, "").replaceAll("|", " ")} is listed twice (frequency, modem and variant must differ)` }, 400);
+  const plan = await tx(async (cl) => {
+    const { rows } = await cl.query<ChannelRow>(`SELECT * FROM channel WHERE gateway_id = $1 FOR UPDATE`, [g.id]);
+    const plan = planChannelSync(rows, wanted);
+    if (plan.remove.length) await cl.query(`DELETE FROM channel WHERE id = ANY($1::uuid[])`, [plan.remove]);
+    const cols = (w: ChannelValues) => [w.frequency_hz, w.modem, w.variant, w.modem_version, w.service_code, w.extra_service_codes,
+      w.operating_hours, w.antenna, w.radio_range, w.gridsquare, w.baud, w.notes, w.compat_supported_modes];
+    for (const u of plan.update) {
+      await cl.query(
+        `UPDATE channel SET frequency_hz=$2, modem=$3, variant=$4, modem_version=$5, service_code=$6, extra_service_codes=$7, operating_hours=$8,
+                antenna=$9, radio_range=$10, gridsquare=$11, baud=$12, notes=$13, compat_supported_modes=$14, updated_at=now() WHERE id=$1`,
+        [u.id, ...cols(u.values)],
+      );
+    }
+    for (const a of plan.add) {
+      await cl.query(
+        `INSERT INTO channel (gateway_id, frequency_hz, modem, variant, modem_version, service_code, extra_service_codes, operating_hours,
+                              antenna, radio_range, gridsquare, baud, notes, compat_supported_modes)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+        [g.id, ...cols(a)],
+      );
+    }
+    if (plan.add.length || plan.update.length || plan.remove.length) {
+      await cl.query(`UPDATE gateway SET updated_at = now() WHERE id = $1`, [g.id]);
+      // New codes are registered unlisted, as on create (writeChannels).
+      const codes = [...new Set(wanted.flatMap((w) => [w.service_code, ...w.extra_service_codes]))];
+      await cl.query(`INSERT INTO service_code (code) SELECT unnest($1::text[]) ON CONFLICT (code) DO NOTHING`, [codes]);
+    }
+    return plan;
+  });
+  invalidateDirectory();
+  const view = (await loadDirectory()).find((x) => x.id === g.id);
+  return c.json({ added: plan.add.length, updated: plan.update.length, removed: plan.remove.length, unchanged: plan.unchanged, channels: view?.channels ?? [] });
+});
 
 ownerRoutes.put("/me/gateways/:id", async (c) => {
   const v = c.get("viewer");

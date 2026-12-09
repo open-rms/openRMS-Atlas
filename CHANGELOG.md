@@ -12,6 +12,11 @@ Notable changes to the Atlas API and feeds. The contract lives in openRMS-Spec `
 - Heartbeat fields `mode` (rig mode, e.g. `PKTUSB`) and `detected` (`[{modem, confirmed}]`, up to 16),
   stored in `live`. The response adds `warnings`: `frequency_unlisted` (more than 3 kHz from every
   channel), `modem_unlisted`. Warnings never fail a heartbeat.
+- `PUT /api/v1/me/gateways/{id}/channels` (sign-in or `gateways:write` key): sync a listing's channels.
+  Matches on (frequency, modem, variant) and keeps channel ids; adds, updates or removes only what
+  differs; each channel is sent whole (a field left out takes its default). Nothing else on the
+  gateway changes and `confirmedAt` is not set. Idempotent. Up to 64. A claimed Winlink listing gets
+  409: Winlink owns its channels.
 
 ### Contract notes for API clients
 - Heartbeat response: new `warnings` array (additive).

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Gateway software such as openrms-beacon: heartbeats on own and claimed Winlink listings (live,
-# mode, detected, warnings), the shared 120/h key limit, and that the compat feed never changes.
+# mode, detected, warnings), the shared 120/h key limit, that the compat feed never changes, and
+# channel sync (PUT /me/gateways/{id}/channels).
 set -uo pipefail
 cd "$(dirname "$0")/.."
 . scripts/lib.sh
@@ -50,6 +51,28 @@ for i in $(seq 1 118); do curl -s -o /dev/null -H "$(k $RL)" -X POST $B/api/v1/g
 check "120th (claimed Winlink) still accepted" 200 "$(code -H "$(k $RL)" -X POST $B/api/v1/gateways/$WLAID/heartbeat)"
 check "121st in the hour: 429" 429 "$(code -H "$(k $RL)" -X POST $B/api/v1/gateways/$WLAID/heartbeat)"
 check "another key is unaffected" 200 "$(code -H "$(k $HW)" -X POST $B/api/v1/gateways/$WLAID/heartbeat)"
+
+say "channel sync (PUT /me/gateways/{id}/channels)"
+W=$(key N0BCN gateways:write); WW=$(key BCW gateways:write)
+put() { curl -s -H "$(k "$1")" "${J[@]}" -X PUT $B/api/v1/me/gateways/$2/channels -d "$3"; }
+pcode() { code -H "$(k "$1")" "${J[@]}" -X PUT $B/api/v1/me/gateways/$2/channels -d "$3"; }
+G0=$(curl -s $B/api/v1/gateways/$GW); ID0=$(echo "$G0" | jq -r '.channels[0].id')
+C1='{"channels":[{"frequencyKhz":7103.5,"modem":"vara-hf","variant":"2300"}]}'
+C2='{"channels":[{"frequencyKhz":7103.5,"modem":"vara-hf","variant":"2300","notes":"dipole"},{"frequencyKhz":145050,"modem":"packet","variant":"1200"}]}'
+check "same list: unchanged, same id" "0/0/0/1/$ID0" "$(put $W $GW "$C1" | jq -r '"\(.added)/\(.updated)/\(.removed)/\(.unchanged)/\(.channels[0].id)"')"
+check "add one, update one: id kept" "1/1/0/0/$ID0" "$(put $W $GW "$C2" | jq -r '"\(.added)/\(.updated)/\(.removed)/\(.unchanged)/\([.channels[]|select(.frequencyHz==7103500)][0].id)"')"
+check "repeat: idempotent" "0/0/0/2" "$(put $W $GW "$C2" | jq -r '"\(.added)/\(.updated)/\(.removed)/\(.unchanged)"')"
+check "drop one; notes left out reset to the default (an update)" "0/1/1/0" "$(put $W $GW "$C1" | jq -r '"\(.added)/\(.updated)/\(.removed)/\(.unchanged)"')"
+G1=$(curl -s $B/api/v1/gateways/$GW)
+check "comments, location, emcomm, confirmedAt untouched" "$(echo "$G0" | jq -c '[.comments,.gridsquare,.latitude,.emcomm,.confirmedAt]')" "$(echo "$G1" | jq -c '[.comments,.gridsquare,.latitude,.emcomm,.confirmedAt]')"
+check "the same channel twice: 400" 400 "$(pcode $W $GW '{"channels":[{"frequencyKhz":7103.5,"modem":"vara-hf"},{"frequencyHz":7103500,"modem":"vara-hf"}]}')"
+check "65 channels: 400" 400 "$(pcode $W $GW "$(jq -cn '{channels:[range(65)|{frequencyKhz:(7000+.),modem:"ardop"}]}')")"
+check "empty list: 400" 400 "$(pcode $W $GW '{"channels":[]}')"
+check "heartbeat key (wrong scope): 403" 403 "$(pcode $H $GW "$C1")"
+check "someone else's listing: 404" 404 "$(pcode $WW $GW "$C1")"
+check "claimed Winlink listing: 409, says why" "409/Winlink's own list" "$(pcode $WW $WLAID "$C1")/$(put $WW $WLAID "$C1" | jq -r .error | grep -o "Winlink's own list")"
+check "unclaimed Winlink listing: 404" 404 "$(pcode $WW $WLUID "$C1")"
+check "/details takes a gateways:write key" 200 "$(code -H "$(k $WW)" "${J[@]}" -X PUT $B/api/v1/me/gateways/$WLAID/details -d '{"comments":"beacon test"}')"
 
 say "release clears the heartbeat data"
 check "release" 200 "$(code -H @$T/BCW -X POST $B/api/v1/me/gateways/$WLAID/release)"

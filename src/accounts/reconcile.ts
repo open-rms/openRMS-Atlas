@@ -96,7 +96,7 @@ export async function reconcileAccounts(): Promise<number> {
     for (const { id } of gone.rows) {
       await q(`DELETE FROM gateway WHERE source = 'openrms' AND owner_club_id = $1`, [id]);
       await q(
-        `UPDATE gateway SET owner_sub = NULL, owner_club_id = NULL, claimed_at = NULL, owner_comments = '', software = NULL, live = '{}'::jsonb, last_heartbeat_at = NULL, emcomm = '{}'::jsonb
+        `UPDATE gateway SET owner_sub = NULL, owner_club_id = NULL, claimed_at = NULL, owner_comments = '', software = NULL, live = '{}'::jsonb, last_heartbeat_at = NULL, emcomm = '{}'::jsonb, declared_state = NULL, declared_note = '', declared_until = NULL, declared_at = NULL
           WHERE source = 'winlink' AND owner_club_id = $1`,
         [id],
       );

@@ -3,6 +3,7 @@
 import { Hono, type Context } from "hono";
 import { createHash } from "node:crypto";
 import { directoryFor, filterGateways, noteMisses, publicGateway, requestedCodes } from "./public.js";
+import { declaredActive } from "../lib/declared.js";
 
 export const dumpRoutes = new Hono();
 
@@ -64,14 +65,16 @@ const csvCell = (v: unknown) => {
 
 dumpRoutes.get("/latest.csv", async (c) => {
   const cols = ["callsign", "base_callsign", "source", "status", "latitude", "longitude", "gridsquare", "frequency_hz", "band",
-    "modem", "variant", "service_code", "operating_hours", "last_seen_at", "owner_verified"];
+    "modem", "variant", "service_code", "operating_hours", "last_seen_at", "owner_verified", "declared_state", "declared_until"];
   const r = await dumpGateways(c);
   if ("limited" in r) return r.limited;
   const lines = [cols.join(",")];
   for (const g of r.gateways) {
+    const d = declaredActive(g.declared) ? g.declared : null;
     for (const ch of g.channels) {
       lines.push([g.callsign, g.baseCallsign, g.source, g.status, g.latitude, g.longitude, ch.gridsquare ?? g.gridsquare, ch.frequencyHz,
-        ch.band, ch.modem, ch.variant, (ch.serviceCodes ?? []).join(" "), ch.operatingHours, g.lastSeenAt, g.ownerVerified].map(csvCell).join(","));
+        ch.band, ch.modem, ch.variant, (ch.serviceCodes ?? []).join(" "), ch.operatingHours, g.lastSeenAt, g.ownerVerified,
+        d?.state, d?.until].map(csvCell).join(","));
     }
   }
   return etagged(c, lines.join("\n") + "\n", "text/csv; charset=utf-8", "openrms-channels.csv", r.privateCache);

@@ -8,6 +8,7 @@
 import type { GatewayView, ChannelView } from "../data.js";
 import { getModem } from "../modes.js";
 import { gridToLatLon } from "../lib/callsign.js";
+import { declaredActive } from "../lib/declared.js";
 
 export interface WinlinkChannel {
   Timestamp: string;
@@ -126,6 +127,9 @@ export function toWinlinkStatus(gateways: GatewayView[], query: CompatQuery, now
 
   for (const gw of gateways) {
     if (gw.hidden || gw.unverifiedConflict) continue;
+    // The sysop says it's down (winlink-compat.md): keep Pat from dialling it until cleared or expired.
+    // Only for own listings or a verified owner: an unverified claim must not hide a real station.
+    if ((gw.source === "openrms" || gw.ownerVerified) && declaredActive(gw.declared, now.getTime())) continue;
     if (query.requireVerified && gw.source === "openrms" && !gw.ownerVerified) continue;
     const lastSeen = gw.lastSeenAt ? new Date(gw.lastSeenAt) : null;
     const hoursSince = lastSeen ? Math.max(0, Math.floor((now.getTime() - lastSeen.getTime()) / 3.6e6)) : null;

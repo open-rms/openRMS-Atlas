@@ -53,7 +53,7 @@ hook() {
 # forget SUB...: remove cached accounts and their data (test cleanup)
 forget() {
   for s in "$@"; do
-    psql "$DB" -qc "DELETE FROM gateway WHERE source='openrms' AND owner_sub='sub-$s'; UPDATE gateway SET owner_sub=NULL, owner_club_id=NULL, claimed_at=NULL, owner_comments='', software=NULL, live='{}', last_heartbeat_at=NULL, emcomm='{}' WHERE source='winlink' AND owner_sub='sub-$s'; DELETE FROM watcher WHERE owner_sub='sub-$s'; DELETE FROM watcher_key WHERE owner_sub='sub-$s'; DELETE FROM revoked_key WHERE sub='sub-$s'; DELETE FROM account_club_member WHERE sub='sub-$s'; DELETE FROM account_cache WHERE sub='sub-$s'; DELETE FROM account_tombstone WHERE sub='sub-$s'" >/dev/null
+    psql "$DB" -qc "DELETE FROM gateway WHERE source='openrms' AND owner_sub='sub-$s'; UPDATE gateway SET owner_sub=NULL, owner_club_id=NULL, claimed_at=NULL, owner_comments='', software=NULL, live='{}', last_heartbeat_at=NULL, emcomm='{}', declared_state=NULL, declared_note='', declared_until=NULL, declared_at=NULL WHERE source='winlink' AND owner_sub='sub-$s'; DELETE FROM watcher WHERE owner_sub='sub-$s'; DELETE FROM watcher_key WHERE owner_sub='sub-$s'; DELETE FROM revoked_key WHERE sub='sub-$s'; DELETE FROM account_club_member WHERE sub='sub-$s'; DELETE FROM account_cache WHERE sub='sub-$s'; DELETE FROM account_tombstone WHERE sub='sub-$s'" >/dev/null
   done
 }
 crc() { node -e 'let c=0xffff;for(const b of Buffer.from(process.argv[1].toUpperCase())){c^=b<<8;for(let i=0;i<8;i++)c=c&0x8000?((c<<1)^0x1021)&0xffff:(c<<1)&0xffff}console.log(c.toString(16).toUpperCase().padStart(4,"0"))' "$1"; }

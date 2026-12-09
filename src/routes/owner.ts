@@ -1,6 +1,6 @@
 // Authenticated routes. A caller (Accounts access token) manages gateways under their own
 // callsign and under every club callsign they belong to (lib/access.ts).
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { q, tx } from "../db/pool.js";
@@ -8,7 +8,8 @@ import { invalidateDirectory, loadDirectory } from "../data.js";
 import { splitGatewayCallsign } from "../lib/callsign.js";
 import { canManageGateway, managedCallsigns, type ManagedCallsign } from "../lib/access.js";
 import { optionalViewer, requireKey, requireSignedIn, requireViewer, type Viewer, type ViewerVars } from "../lib/identity.js";
-import { accountsKeys, keysConfigured, keysManageUrl, type KeyScope } from "../lib/apikeys.js";
+import { accountsKeys, keysConfigured, keysManageUrl, rateLimit, type KeyScope } from "../lib/apikeys.js";
+import { CLEAR_DECLARED, declaredActive, declaredOf, parseDeclared } from "../lib/declared.js";
 import { can, permissionsOf, roleOf } from "../rbac.js";
 import { heartbeatWarnings } from "../lib/heartbeat.js";
 import { channelsInput, claimDetailsInput, gatewayInput, heartbeatInput, type GatewayInput } from "./validation.js";
@@ -29,6 +30,7 @@ export function meKeyScopes(method: string, path: string): KeyScope[] {
   if (/^\/me\/gateways\/[^/]+$/.test(p)) return method === "PUT" || method === "DELETE" ? ["gateways:write"] : [];
   if (/^\/me\/gateways\/[^/]+\/details$/.test(p)) return method === "PUT" ? ["gateways:write"] : [];
   if (/^\/me\/gateways\/[^/]+\/channels$/.test(p)) return method === "PUT" ? ["gateways:write"] : [];
+  if (/^\/me\/gateways\/[^/]+\/state$/.test(p)) return method === "PUT" || method === "DELETE" ? ["gateways:write"] : [];
   if (/^\/me\/gateways\/[^/]+\/confirm$/.test(p)) return method === "POST" ? ["heartbeat", "gateways:write"] : [];
   return [];
 }
@@ -133,7 +135,7 @@ ownerRoutes.post("/me/gateways/:id/release", async (c) => {
   const g = await winlinkRow(c.req.param("id"));
   if (!(await claimedByCaller(v, g))) return c.json({ error: "not found" }, 404);
   await q(
-    `UPDATE gateway SET owner_sub = NULL, owner_club_id = NULL, claimed_at = NULL, owner_comments = '', software = NULL, live = '{}'::jsonb, last_heartbeat_at = NULL, emcomm = '{}'::jsonb
+    `UPDATE gateway SET owner_sub = NULL, owner_club_id = NULL, claimed_at = NULL, owner_comments = '', software = NULL, live = '{}'::jsonb, last_heartbeat_at = NULL, emcomm = '{}'::jsonb, declared_state = NULL, declared_note = '', declared_until = NULL, declared_at = NULL
       WHERE id = $1`,
     [g.id],
   );
@@ -157,7 +159,7 @@ ownerRoutes.get("/me/gateways", async (c) => {
   const ids = new Set(rows.map((r) => r.id));
   const mine = (await loadDirectory()).filter((g) => ids.has(g.id));
   const rank = (g: { source: string }) => (g.source === "openrms" ? 0 : 1);
-  return c.json({ gateways: mine.sort((a, b) => rank(a) - rank(b)).map((g) => ({ ...g, channelsReadOnly: g.source === "winlink" })) });
+  return c.json({ gateways: mine.sort((a, b) => rank(a) - rank(b)).map((g) => ({ ...g, declared: declaredActive(g.declared) ? g.declared : null, channelsReadOnly: g.source === "winlink" })) });
 });
 
 async function writeChannels(cl: PoolClient, gatewayId: string, input: GatewayInput) {
@@ -313,6 +315,54 @@ ownerRoutes.delete("/me/gateways/:id", async (c) => {
   return c.body(null, 204);
 });
 
+/**
+ * The sysop's declared state (lib/declared.ts): owner or club members only, on openRMS listings and
+ * claimed Winlink listings. Staff can only clear one (admin route). While active the gateway is out
+ * of the compat feed. Audited without the note.
+ */
+async function stateTarget(c: Context<ViewerVars>) {
+  const key = c.get("key");
+  const wait = key ? rateLimit(key.jti, "state") : 0;
+  if (wait) return c.json({ error: "rate limit reached for this key", code: "rate_limited" }, 429, { "Retry-After": String(wait) });
+  const { rows } = await q(
+    `SELECT id, owner_sub, owner_club_id FROM gateway WHERE id = $1
+        AND (source = 'openrms' OR (source = 'winlink' AND removed_at IS NULL AND (owner_sub IS NOT NULL OR owner_club_id IS NOT NULL)))`,
+    [c.req.param("id")],
+  );
+  const g = rows[0];
+  if (!g || !(await canManageGateway(c.get("viewer"), g))) return c.json({ error: "not found" }, 404);
+  return g as { id: string; owner_sub: string | null; owner_club_id: string | null };
+}
+
+const auditState = (sub: string, action: string, id: string, detail: unknown) =>
+  q(`INSERT INTO audit_log (actor_sub, action, target, detail) VALUES ($1, $2, $3, $4)`, [sub, action, id, JSON.stringify(detail)]);
+
+ownerRoutes.put("/me/gateways/:id/state", async (c) => {
+  const g = await stateTarget(c);
+  if (g instanceof Response) return g;
+  const parsed = parseDeclared(await c.req.json().catch(() => null));
+  if (!parsed.ok) return c.json({ error: parsed.error }, 400);
+  const { state, note, until } = parsed.value;
+  const sub = c.get("viewer").sub;
+  const { rows } = await q(
+    `UPDATE gateway SET declared_state = $2, declared_note = $3, declared_until = $4, declared_at = now()
+      WHERE id = $1 RETURNING declared_state, declared_note, declared_until, declared_at, owner_club_id`,
+    [g.id, state, note, until],
+  );
+  await auditState(sub, "gateway.state.set", g.id, { state, until: until.toISOString() });
+  invalidateDirectory();
+  return c.json({ declared: declaredOf(rows[0]) });
+});
+
+ownerRoutes.delete("/me/gateways/:id/state", async (c) => {
+  const g = await stateTarget(c);
+  if (g instanceof Response) return g;
+  await q(`UPDATE gateway SET ${CLEAR_DECLARED} WHERE id = $1`, [g.id]);
+  await auditState(c.get("viewer").sub, "gateway.state.clear", g.id, {});
+  invalidateDirectory();
+  return c.json({ declared: null });
+});
+
 // ── API keys: minted and managed at Accounts (identity.md §5.3) ────────────────
 
 /** The caller's Atlas keys, listed by Accounts, with the page that manages them. */
@@ -352,7 +402,7 @@ ownerRoutes.post("/gateways/:id/report", requireSignedIn, async (c) => {
  */
 ownerRoutes.post("/gateways/:id/heartbeat", requireKey("heartbeat"), async (c) => {
   const { rows } = await q(
-    `SELECT id, owner_sub, owner_club_id FROM gateway WHERE id = $1
+    `SELECT id, owner_sub, owner_club_id, declared_state, declared_note, declared_until, declared_at FROM gateway WHERE id = $1
         AND (source = 'openrms' OR (source = 'winlink' AND removed_at IS NULL AND (owner_sub IS NOT NULL OR owner_club_id IS NOT NULL)))`,
     [c.req.param("id")],
   );
@@ -370,5 +420,7 @@ ownerRoutes.post("/gateways/:id/heartbeat", requireKey("heartbeat"), async (c) =
   ]);
   const channels = await q<{ frequency_hz: number; modem: string }>(`SELECT frequency_hz, modem FROM channel WHERE gateway_id = $1`, [g.id]);
   invalidateDirectory();
-  return c.json({ ok: true, at: new Date().toISOString(), warnings: heartbeatWarnings(hb, channels.rows) });
+  const warnings: string[] = heartbeatWarnings(hb, channels.rows);
+  if (declaredActive(declaredOf(g))) warnings.push("declared_state_active");
+  return c.json({ ok: true, at: new Date().toISOString(), warnings });
 });

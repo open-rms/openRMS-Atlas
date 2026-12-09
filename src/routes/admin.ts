@@ -6,6 +6,7 @@ import { Hono } from "hono";
 import { createMiddleware } from "hono/factory";
 import { q } from "../db/pool.js";
 import { invalidateDirectory } from "../data.js";
+import { CLEAR_DECLARED } from "../lib/declared.js";
 import { importWinlink } from "../winlink/import.js";
 import { invalidatePolicy } from "../watch/project.js";
 import { DEMAND_DAYS, DEMAND_MIN_SEARCHERS, pruneDemand } from "../lib/codedemand.js";
@@ -49,6 +50,15 @@ adminRoutes.get("/audit", need({ audit: ["view"] }), async (c) => {
 
 
 
+
+// Staff can clear a sysop's declared state (a wrong "down" hiding a station), never set one.
+adminRoutes.delete("/gateways/:id/state", need({ gateway: ["hide"] }), async (c) => {
+  const { rowCount } = await q(`UPDATE gateway SET ${CLEAR_DECLARED} WHERE id = $1`, [c.req.param("id")]);
+  if (!rowCount) return c.json({ error: "not found" }, 404);
+  await audit(c, "gateway.state.clear", c.req.param("id"), { staff: true });
+  invalidateDirectory();
+  return c.json({ declared: null });
+});
 
 adminRoutes.post("/gateways/:id/hide", need({ gateway: ["hide"] }), async (c) => {
   const body = (await c.req.json().catch(() => ({}))) as { hidden?: boolean; reason?: string };

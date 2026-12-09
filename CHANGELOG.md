@@ -20,6 +20,11 @@ Notable changes to the Atlas API and feeds. The contract lives in openRMS-Spec `
 - `GET /api/v1/me/gateways` also lists the caller's (or its clubs') claimed Winlink listings, after
   its openRMS listings, so a `gateways:read` key can find the id to heartbeat. Each item gains
   `channelsReadOnly` (true for `source: winlink`).
+- Sysop-declared state: `PUT /api/v1/me/gateways/{id}/state` with `{state: maintenance|offline, note?, until?}`
+  and `DELETE` to clear (sign-in or `gateways:write` key; owner or club members; openRMS and claimed
+  Winlink listings). `until` defaults to 72 h, at most 30 days; the state ends by itself when it
+  passes. 30 changes per hour per key. Audited (state and until, never the note). Staff can clear one
+  (`DELETE /api/v1/admin/gateways/{id}/state`), never set one. Migration `0010_declared_state`.
 
 ### Contract notes for API clients
 - `GET /api/v1/me/gateways`: may now include `source: winlink` rows. A client that writes every
@@ -30,6 +35,14 @@ Notable changes to the Atlas API and feeds. The contract lives in openRMS-Spec `
 - Winlink-compatible feed (Pat, Winlink Express readers): no change. `scripts/beacon-smoke.sh` checks
   a claimed, heartbeating row is byte-identical in the feed.
 - One 120/hour heartbeat limit per key, whichever kind of listing it heartbeats.
+- Gateways gain `declared` (`{state, note, until, at, by}` or null) in /gateways, /me/gateways and
+  the JSON/GeoJSON dumps; the CSV dump gains `declared_state` and `declared_until` as its last two
+  columns. Heartbeat `warnings` may include `declared_state_active`.
+- Winlink-compatible feed: a gateway with an active declared state is left out until it is cleared
+  or expires, if it is an openRMS listing or a claimed Winlink listing with a verified owner (or
+  club). An unverified claim can't remove a Winlink row. Every other row is unchanged: a unit test
+  checks byte-identical output, and `scripts/state-smoke.sh` compares PUBLIC and unlisted-code feeds
+  without `HoursSinceStatus` and with channels sorted.
 
 ### Changed (behavior)
 - Winlink import: the service code names the modem. Channels under `MERCURY`, `XARA`, `DATA2G`, `AETHER`,

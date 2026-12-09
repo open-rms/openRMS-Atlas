@@ -47,7 +47,7 @@ export async function forgetAccount(db: PoolClient, sub: string): Promise<void> 
   await db.query(`DELETE FROM watcher_key WHERE owner_sub = $1`, [sub]);
   // Winlink claims: released, owner-only details cleared; the listing itself is Winlink's record.
   await db.query(
-    `UPDATE gateway SET owner_sub = NULL, claimed_at = NULL, owner_comments = '', software = NULL, live = '{}'::jsonb, last_heartbeat_at = NULL, emcomm = '{}'::jsonb
+    `UPDATE gateway SET owner_sub = NULL, claimed_at = NULL, owner_comments = '', software = NULL, live = '{}'::jsonb, last_heartbeat_at = NULL, emcomm = '{}'::jsonb, declared_state = NULL, declared_note = '', declared_until = NULL, declared_at = NULL
       WHERE source = 'winlink' AND owner_sub = $1 AND owner_club_id IS NULL`,
     [sub],
   );
@@ -125,7 +125,7 @@ async function apply(e: AccountsEvent) {
             [u.sub, u.callsign],
           );
           await db.query(
-            `UPDATE gateway SET owner_sub = NULL, claimed_at = NULL, owner_comments = '', software = NULL, live = '{}'::jsonb, last_heartbeat_at = NULL, emcomm = '{}'::jsonb
+            `UPDATE gateway SET owner_sub = NULL, claimed_at = NULL, owner_comments = '', software = NULL, live = '{}'::jsonb, last_heartbeat_at = NULL, emcomm = '{}'::jsonb, declared_state = NULL, declared_note = '', declared_until = NULL, declared_at = NULL
               WHERE source = 'winlink' AND owner_sub = $1 AND owner_club_id IS NULL AND base_callsign <> $2`,
             [u.sub, u.callsign],
           );
@@ -155,7 +155,7 @@ async function apply(e: AccountsEvent) {
         // The club's own listings go with it; its Winlink claims are released (the listings stay).
         await db.query(`DELETE FROM gateway WHERE source = 'openrms' AND owner_club_id = $1`, [c.id]);
         await db.query(
-          `UPDATE gateway SET owner_sub = NULL, owner_club_id = NULL, claimed_at = NULL, owner_comments = '', software = NULL, live = '{}'::jsonb, last_heartbeat_at = NULL, emcomm = '{}'::jsonb
+          `UPDATE gateway SET owner_sub = NULL, owner_club_id = NULL, claimed_at = NULL, owner_comments = '', software = NULL, live = '{}'::jsonb, last_heartbeat_at = NULL, emcomm = '{}'::jsonb, declared_state = NULL, declared_note = '', declared_until = NULL, declared_at = NULL
             WHERE source = 'winlink' AND owner_club_id = $1`,
           [c.id],
         );

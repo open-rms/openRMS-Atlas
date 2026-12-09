@@ -71,6 +71,13 @@
       "when": 1796835239911,
       "tag": "0009_modem_service_codes",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796853546976,
+      "tag": "0010_declared_state",
+      "breakpoints": true
     }
   ]
 }

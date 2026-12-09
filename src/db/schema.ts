@@ -35,6 +35,11 @@ export const gateway = pgTable(
     winlinkLastStatus: ts("winlink_last_status"),
     removedAt: ts("removed_at"),
     live: jsonb().default({}).notNull(),
+    // Sysop-declared state (maintenance | offline); active while declared_until > now().
+    declaredState: text("declared_state"),
+    declaredNote: text("declared_note").default("").notNull(),
+    declaredUntil: ts("declared_until"),
+    declaredAt: ts("declared_at"),
     createdAt: ts("created_at").defaultNow().notNull(),
     updatedAt: ts("updated_at").defaultNow().notNull(),
     // Claims: details a sysop adds to a Winlink listing. The import never writes these.

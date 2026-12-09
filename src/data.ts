@@ -4,6 +4,7 @@ import { q } from "./db/pool.js";
 import { env } from "./env.js";
 import { bandOf, getModem, type ModemId } from "./modes.js";
 import { gridToLatLon } from "./lib/callsign.js";
+import { declaredOf, type Declared } from "./lib/declared.js";
 import { feedServiceCodes } from "./compat/winlink-status.js";
 
 export type Source = "openrms" | "winlink";
@@ -66,6 +67,8 @@ export interface GatewayView {
   unverifiedConflict: boolean;
   emcomm: Record<string, unknown>;
   live: Record<string, unknown>;
+  /** The sysop's declared state (lib/declared.ts); null when none is active. */
+  declared: Declared | null;
   hidden: boolean;
   lastHeartbeatAt: string | null;
   confirmedAt: string | null;
@@ -185,6 +188,7 @@ export async function loadDirectory(): Promise<GatewayView[]> {
       unverifiedConflict: false,
       emcomm: ownerData ? r.emcomm : {},
       live: r.live,
+      declared: ownerData ? declaredOf(r, now) : null,
       hidden: r.hidden,
       lastHeartbeatAt: iso(r.last_heartbeat_at),
       confirmedAt: iso(r.confirmed_at),

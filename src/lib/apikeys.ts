@@ -75,12 +75,13 @@ export async function pruneKeys(): Promise<void> {
 // ── Per-key rate limits (in memory; a key is one machine) ──────────────────────
 
 /** Requests per hour per key and scope. Heartbeats come every few minutes; watchers batch every 10 min. */
-const RATE: Record<KeyScope, number> = { heartbeat: 120, "watch:ingest": 400, "gateways:read": 600, "gateways:write": 600 };
+// "state": declared-state changes (PUT/DELETE /me/gateways/{id}/state), on top of gateways:write.
+const RATE: Record<KeyScope | "state", number> = { heartbeat: 120, "watch:ingest": 400, "gateways:read": 600, "gateways:write": 600, state: 30 };
 const WINDOW_MS = 60 * 60_000;
 const buckets = new Map<string, { start: number; count: number }>();
 
 /** Count one request; returns seconds to wait when over the limit, else 0. */
-export function rateLimit(jti: string, scope: KeyScope, now = Date.now()): number {
+export function rateLimit(jti: string, scope: KeyScope | "state", now = Date.now()): number {
   const k = `${jti} ${scope}`;
   let b = buckets.get(k);
   if (!b || now - b.start >= WINDOW_MS) buckets.set(k, (b = { start: now, count: 0 }));

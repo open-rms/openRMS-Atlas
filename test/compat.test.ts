@@ -17,7 +17,7 @@ function fromWinlink(doc: any): GatewayView[] {
   return doc.Gateways.map((g: any, i: number): GatewayView => ({
     id: String(i), source: "winlink", callsign: g.Callsign, baseCallsign: g.BaseCallsign, ownerUserId: null, ownerVerified: false,
     latitude: g.Latitude, longitude: g.Longitude, gridsquare: g.GatewayChannels[0]?.Gridsquare ?? null, locationPrecision: "exact",
-    comments: g.Comments, software: null, winlinkListed: true, club: null, alsoListedBy: [], unverifiedConflict: false, ownerComments: "", claimed: false, claimedAt: null, emcomm: {}, live: {}, hidden: false,
+    comments: g.Comments, software: null, winlinkListed: true, club: null, alsoListedBy: [], unverifiedConflict: false, ownerComments: "", claimed: false, claimedAt: null, emcomm: {}, live: {}, declared: null, hidden: false,
     lastHeartbeatAt: null, confirmedAt: null, lastSeenAt: new Date(g.LastStatus).toISOString(), status: "online",
     createdAt: new Date(0).toISOString(), updatedAt: new Date(0).toISOString(),
     channels: g.GatewayChannels.map((c: any, j: number): ChannelView => {
@@ -264,5 +264,30 @@ describe("Mercury callsign CRC16", () => {
     expect(crcHex("W1RMS-10")).toBe("3DEF");
     expect(crcHex("K7TEST")).toBe("C492");
     expect(crcHex("w1rms-10")).toBe("3DEF");
+  });
+});
+
+describe("declared state in the compat feed", () => {
+  it("a declared gateway leaves the feed and comes back when until passes; others are byte-identical", () => {
+    const all = fromWinlink(fixture);
+    const base = stringifyWinlink(toWinlinkStatus(all, query, fixtureNow));
+    const target = all.find((g) => toWinlinkStatus([g], query, fixtureNow).Gateways.length)!;
+    const until = new Date(fixtureNow.getTime() + 60_000);
+    const declared = all.map((g) => g === target ? { ...g, claimed: true, ownerVerified: true, declared: { state: "maintenance" as const, note: "", until: until.toISOString(), at: fixtureNow.toISOString(), by: "owner" as const } } : g);
+    const during = toWinlinkStatus(declared, query, fixtureNow);
+    expect(during.Gateways.some((g) => g.Callsign === target.callsign)).toBe(false);
+    const others = toWinlinkStatus(all.filter((g) => g !== target), query, fixtureNow);
+    expect(stringifyWinlink(during)).toBe(stringifyWinlink(others));
+    // At until the state has ended, even from a cached view: the feed is as before.
+    expect(stringifyWinlink(toWinlinkStatus(declared, query, until))).toBe(stringifyWinlink(toWinlinkStatus(all, query, until)));
+    expect(base.length).toBeGreaterThan(stringifyWinlink(during).length);
+    // An unverified claimer's declaration never touches the feed (anyone can sign up with a callsign).
+    const unverified = declared.map((g) => g.id === target.id ? { ...g, ownerVerified: false } : g);
+    expect(stringifyWinlink(toWinlinkStatus(unverified, query, fixtureNow))).toBe(base);
+    // An openRMS listing's own declaration counts without verification.
+    const own = unverified.map((g) => g.id === target.id ? { ...g, source: "openrms" as const } : g);
+    const has = (gs: GatewayView[]) => toWinlinkStatus(gs, query, fixtureNow).Gateways.some((g) => g.Callsign === target.callsign);
+    expect(has(own.map((g) => g.id === target.id ? { ...g, declared: null } : g))).toBe(true);
+    expect(has(own)).toBe(false);
   });
 });

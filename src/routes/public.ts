@@ -4,6 +4,7 @@ import { parseCodes, publicDirectory, publicServiceCodes, serviceCodeTable, type
 import { MODEMS, bandOf } from "../modes.js";
 import { gridToLatLon, haversineKm } from "../lib/callsign.js";
 import { feedServiceCodes } from "../compat/winlink-status.js";
+import { declaredActive } from "../lib/declared.js";
 import { limitUnlisted, nonPublic, recordMiss } from "../lib/codelimit.js";
 import { trackSearch } from "../lib/codedemand.js";
 import { heardOnAirByGateway, type HeardOnAir } from "../watch/sightings.js";
@@ -15,6 +16,8 @@ export function publicGateway(g: GatewayView, distanceKm?: number, heard?: Map<s
   const { ownerUserId, hidden, ...rest } = g;
   return {
     ...rest,
+    // The directory is cached for 30 s; a declared state ends exactly at its until.
+    declared: declaredActive(rest.declared) ? rest.declared : null,
     // Only the codes publicDirectory left visible; stored codes (which may be unlisted) never go out.
     channels: rest.channels.map(({ extraServiceCodes, serviceCodes, ...ch }) => {
       const codes = serviceCodes ?? [];

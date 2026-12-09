@@ -53,6 +53,8 @@ describe("Winlink mode parsing", () => {
     expect(parseWinlinkModes("VARA", "DATA2G")).toEqual({ modem: "data2g", variant: "2400" });
     expect(parseWinlinkModes("VARA 500", "DATA2G")).toEqual({ modem: "data2g", variant: "500" });
     expect(parseWinlinkModes("VARA 2750", "DATA2G")).toEqual({ modem: "data2g", variant: "2400" });
+    expect(parseWinlinkModes("VARA 2750", "AETHER")).toEqual({ modem: "aether-hf", variant: "2300" });
+    expect(parseWinlinkModes("VARA 500", "aether")).toEqual({ modem: "aether-hf", variant: "500" });
   });
   it("native modems round-trip to Winlink's own strings and codes", () => {
     for (const c of fixture.Gateways.flatMap((g: any) => g.GatewayChannels)) {
@@ -107,6 +109,11 @@ describe("compat feed", () => {
     const both = toWinlinkStatus([xd], { ...query, serviceCodes: ["PUBLIC", "XARA", "DATA2G"] }, fixtureNow).Gateways[0]!.GatewayChannels;
     expect(both.map((c) => [c.SupportedModes, c.Mode, c.ServiceCode])).toEqual([
       ["VARA", 9006, "XARA"], ["VARA FM WIDE", 9006, "XARA"], ["VARA 500", 9002, "DATA2G"], ["VARA", 9002, "DATA2G"]]);
+    const ae: GatewayView = { ...own, channels: [mk("aether-hf"), mk("aether-hf", { variant: "500" }), mk("whale")] };
+    expect(toWinlinkStatus([ae], query, fixtureNow).Gateways).toEqual([]);
+    expect(toWinlinkStatus([ae], { ...query, serviceCodes: ["AETHER"] }, fixtureNow).Gateways[0]!.GatewayChannels
+      .map((c) => [c.SupportedModes, c.Mode, c.ServiceCode])).toEqual([["VARA", 9007, "AETHER"], ["VARA 500", 9007, "AETHER"]]);
+    expect(compatChannel(own, mk("whale"))).toBeNull();
   });
 
   it("carries a Mercury channel's bandwidth into the feed", () => {
@@ -154,7 +161,7 @@ describe("compat feed", () => {
 
   it("never shows unlisted codes unless the request names them exactly", () => {
     const gw = fromWinlink(fixture)[0]!;
-    const pub = new Set(["PUBLIC", "EMCOMM", "MERCURY", "XARA", "DATA2G"]);
+    const pub = new Set(["PUBLIC", "EMCOMM", "MERCURY", "XARA", "DATA2G", "AETHER"]);
     const mk = (extra: Partial<ChannelView>): ChannelView => ({ ...gw.channels[0]!, winlinkSupportedModes: null, modem: "ardop", variant: "500", serviceCode: "PUBLIC", extraServiceCodes: [], ...extra });
     const a: GatewayView = { ...gw, id: "a", callsign: "A1A", source: "openrms", channels: [
       mk({ id: "a1", serviceCode: "MYGRP", extraServiceCodes: ["PUBLIC"] }), mk({ id: "a2", serviceCode: "MYGRP" })] };

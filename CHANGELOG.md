@@ -4,6 +4,13 @@ Notable changes to the Atlas API and feeds. The contract lives in openRMS-Spec `
 
 ## Unreleased
 
+### Added
+- Modems `aether-hf` (Aether HF, KK4ODA; variants 500, 2300) and `whale` (Whale modem). Aether HF
+  channels appear in the compat feed as `VARA` / `VARA 500`, Mode 9007, under service code `AETHER`
+  (seeded public; added to the default `WINLINK_SERVICE_CODES`, and Winlink's VARA + `AETHER`
+  listings import as Aether HF). Whale (Mode 9008) is listed but kept out of the feed until it has
+  a gateway convention.
+
 ### Changed (behavior)
 - Mercury channels can state a bandwidth (variants 500, 2300, 2750; default 2300). The compat feed
   sends `VARA 500` / `VARA 2750` for owner listings that set one. Winlink imports now record the

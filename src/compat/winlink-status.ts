@@ -99,7 +99,7 @@ export function compatChannel(gw: GatewayView, ch: ChannelView): { supportedMode
   const modem = getModem(ch.modem);
   const rule = modem?.compat(ch.variant) ?? null;
   const override = ch.compatSupportedModes?.trim();
-  // Modes that borrow another modem's host protocol (Mercury, XARA, Data2G) get their own code
+  // Modes that borrow another modem's host protocol (Mercury, XARA, Data2G, Aether HF) get their own code
   // in place of PUBLIC/EMCOMM, so default clients never dial a gateway their modem can't reach.
   // Custom (group) codes stay as the sysop typed them: the group knows what it is dialing.
   const forced = override
@@ -113,7 +113,7 @@ export function compatChannel(gw: GatewayView, ch: ChannelView): { supportedMode
 
 /**
  * The service codes a channel is published under: the compat feed's codes, or the stored codes
- * for channels the feed leaves out. Mercury/XARA/Data2G typed as PUBLIC count as their own code.
+ * for channels the feed leaves out. Mercury/XARA/Data2G/Aether typed as PUBLIC count as their own code.
  */
 export function feedServiceCodes(gw: GatewayView, ch: ChannelView): string[] {
   return compatChannel(gw, ch)?.serviceCodes ?? storedServiceCodes(ch);

@@ -14,6 +14,8 @@ export type ModemId =
   | "mercury"
   | "xara"
   | "data2g"
+  | "aether-hf"
+  | "whale"
   | "modem73"
   | "ion-hf"
   | "freedata"
@@ -86,6 +88,8 @@ export const OPENRMS_MODE_CODES = {
   "ion-hf": 9004,
   freedata: 9005,
   xara: 9006,
+  "aether-hf": 9007,
+  whale: 9008,
   other: 9999,
 } as const;
 
@@ -194,6 +198,29 @@ export const MODEMS: Modem[] = [
     compat: (v) => ({ supportedModes: v === "500" ? "VARA 500" : "VARA", mode: OPENRMS_MODE_CODES.data2g, serviceCode: "DATA2G" }),
   },
   {
+    id: "aether-hf",
+    label: "Aether HF",
+    // Session bandwidth in Hz. Aether runs a 2750 request as 2300.
+    variants: ["500", "2300"],
+    defaultVariant: "2300",
+    band: "hf",
+    homepage: "https://github.com/KK4ODA/aether-hf",
+    winlinkNative: false,
+    // Its own OFDM/FSK waveform (cannot talk to VARA on the air), driven through the VARA host
+    // protocol on 8300/8301, so Pat dials it as VARA HF. Aether gateways list under AETHER on Winlink.
+    compat: (v) => ({ supportedModes: v === "500" ? "VARA 500" : "VARA", mode: OPENRMS_MODE_CODES["aether-hf"], serviceCode: "AETHER" }),
+  },
+  {
+    id: "whale",
+    label: "Whale",
+    variants: [],
+    band: "any",
+    homepage: "https://github.com/ptsmonteiro/whalemodem",
+    winlinkNative: false,
+    // VARA-compatible host interface, but no gateway convention on Winlink yet: listed, not in the feed.
+    compat: () => null,
+  },
+  {
     id: "modem73",
     label: "modem73",
     variants: [],
@@ -238,8 +265,8 @@ export function getModem(id: string): Modem | undefined {
 
 /**
  * Map a Winlink SupportedModes string (plus service code) to the real modem.
- * VARA channels listed under service code MERCURY, DATA2G or XARA are Mercury, Data2G or
- * XARA gateways: the convention those sysops use on Winlink today (they speak the VARA host
+ * VARA channels listed under service code MERCURY, DATA2G, XARA or AETHER are Mercury, Data2G,
+ * XARA or Aether HF gateways: the convention those sysops use on Winlink today (they speak the VARA host
  * protocol, so Winlink clients dial them as VARA).
  */
 export function parseWinlinkModes(
@@ -260,6 +287,7 @@ export function parseWinlinkModes(
     if (code === "XARA") return { modem: "xara", variant: bw ?? "2300" };
     // Data2G variants are its bandwidth caps; VARA 2750 listings mean full width (2400).
     if (code === "DATA2G") return { modem: "data2g", variant: bw === "500" ? "500" : "2400" };
+    if (code === "AETHER") return { modem: "aether-hf", variant: bw === "500" ? "500" : "2300" };
     return { modem: "vara-hf", variant: bw ?? "2300" };
   }
   if (/^Robust Packet/i.test(s)) return { modem: "robust-packet", variant: null };

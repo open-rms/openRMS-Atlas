@@ -46,7 +46,7 @@ const schema = z.object({
   TRUSTED_IP_HEADERS: z.string().default(""),
   /** Distinct non-public service codes one IP may look up per hour (makes guessing codes slow). */
   UNLISTED_CODES_PER_HOUR: z.coerce.number().int().positive().default(60),
-  WINLINK_SERVICE_CODES: z.string().default("PUBLIC,MERCURY,XARA,DATA2G,EMCOMM"),
+  WINLINK_SERVICE_CODES: z.string().default("PUBLIC,MERCURY,XARA,DATA2G,AETHER,EMCOMM"),
   WINLINK_POLL_MINUTES: z.coerce.number().min(15).default(60),
   /** Include Winlink-sourced listings in public API, dumps and the compat feed. */
   WINLINK_PUBLISH: z.stringbool().default(true),

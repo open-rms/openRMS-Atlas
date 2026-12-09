@@ -132,7 +132,10 @@ export async function loadDirectory(): Promise<GatewayView[]> {
          LEFT JOIN account_cache u ON u.sub = g.owner_sub
          LEFT JOIN account_club o ON o.id = g.owner_club_id
         WHERE g.removed_at IS NULL ${env.WINLINK_PUBLISH ? "" : "AND g.source = 'openrms'"}`),
-    q(`SELECT c.* FROM channel c JOIN gateway g ON g.id = c.gateway_id WHERE g.removed_at IS NULL ORDER BY c.frequency_hz`),
+    // A full tiebreak keeps the feed's channel order stable: an import re-inserts channels, so
+    // same-frequency channels came back in a new order. id goes last: it changes on every import.
+    q(`SELECT c.* FROM channel c JOIN gateway g ON g.id = c.gateway_id WHERE g.removed_at IS NULL
+        ORDER BY c.frequency_hz, c.modem, c.variant NULLS FIRST, c.service_code, c.winlink_supported_modes NULLS FIRST, c.id`),
   ]);
   const byGw = new Map<string, ChannelView[]>();
   for (const c of chs.rows) {

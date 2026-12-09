@@ -58,6 +58,10 @@ Notable changes to the Atlas API and feeds. The contract lives in openRMS-Spec `
   `WINLINK_SERVICE_CODES` (now `PUBLIC,MERCURY,XARA,DATA2G,AETHER,MODEM73,IONHF,VARDEFM,EMCOMM`).
 
 ### Fixed
+- Compat feed and API: channels sharing a frequency could come back in a different order after each
+  hourly import (seen on about 400 gateways), so the feed's bytes changed with nothing changed. Channels
+  are now ordered by frequency, modem, variant, service code and Winlink mode string. Contents are as
+  before; `scripts/import-order-smoke.sh` checks two imports give identical feed bytes.
 - `scripts/fetch-winlink-via-pat.sh` reused a snapshot under 50 minutes old even when it was fetched with a
   different `WINLINK_SERVICE_CODES`, so newly added codes stayed empty until the next hourly refresh. It now
   records the code list in `OUT.codes` and downloads again when the list changes. Offline check:

@@ -6,7 +6,8 @@
 # Runs Pat in a throwaway data dir, so the user's own Pat cache and config are never touched.
 #
 # Usage: [FORCE=1] scripts/fetch-winlink-via-pat.sh [OUT]   (default backups/winlink-gateway-status.latest.json)
-# Skips the download when the snapshot is less than 50 minutes old, unless FORCE=1.
+# Skips the download when the snapshot is less than 50 minutes old and was fetched with the same
+# service codes (recorded in OUT.codes), unless FORCE=1.
 # Service codes: WINLINK_SERVICE_CODES (default PUBLIC,MERCURY,XARA,DATA2G,AETHER,MODEM73,IONHF,VARDEFM,EMCOMM), merged into one file.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -14,7 +15,9 @@ OUT=${1:-backups/winlink-gateway-status.latest.json}
 CODES=${WINLINK_SERVICE_CODES:-PUBLIC,MERCURY,XARA,DATA2G,AETHER,MODEM73,IONHF,VARDEFM,EMCOMM}
 command -v pat >/dev/null || { echo "pat not installed" >&2; exit 1; }
 # Dev servers restart often; don't download again if the snapshot is fresh (FORCE=1 overrides).
-if [ -z "${FORCE:-}" ] && [ -n "$(find "$OUT" -mmin -50 2>/dev/null)" ]; then
+# A snapshot fetched with a different code list is stale, so new codes show up on the next start.
+if [ -z "${FORCE:-}" ] && [ -n "$(find "$OUT" -mmin -50 2>/dev/null)" ] \
+  && [ "$(cat "$OUT.codes" 2>/dev/null)" = "$CODES" ]; then
   echo "snapshot is less than 50 minutes old, not downloading"; exit 0
 fi
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
@@ -43,3 +46,4 @@ fs.writeFileSync(out, JSON.stringify({ Gateways: [...merged.values()], ResponseS
 console.log(`${merged.size} gateways`);
 JS
 mv "$OUT.tmp" "$OUT"
+printf '%s' "$CODES" > "$OUT.codes"

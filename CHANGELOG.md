@@ -17,6 +17,12 @@ Notable changes to the Atlas API and feeds. The contract lives in openRMS-Spec `
 - Service codes `MODEM73`, `IONHF` and `VARDEFM` seeded public (migration 0009) and added to the default
   `WINLINK_SERVICE_CODES` (now `PUBLIC,MERCURY,XARA,DATA2G,AETHER,MODEM73,IONHF,VARDEFM,EMCOMM`).
 
+### Fixed
+- `scripts/fetch-winlink-via-pat.sh` reused a snapshot under 50 minutes old even when it was fetched with a
+  different `WINLINK_SERVICE_CODES`, so newly added codes stayed empty until the next hourly refresh. It now
+  records the code list in `OUT.codes` and downloads again when the list changes. Offline check:
+  `scripts/fetch-winlink-smoke.sh` (stub Pat).
+
 ### Known
 - A gateway that lists one frequency twice under a modem code (e.g. `ARDOP 2000` and `VARA` under
   `DATA2G`) now shows two identical channels of that modem. They stay 1:1 with Winlink on purpose;

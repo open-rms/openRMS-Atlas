@@ -16,6 +16,11 @@ Notable changes to the Atlas API and feeds. The contract lives in openRMS-Spec `
   `VARA` under `VARDEFM` (Mode 9009). These are the strings and codes Pat v1.1.0 expects.
 - Service codes `MODEM73`, `IONHF` and `VARDEFM` seeded public (migration 0009) and added to the default
   `WINLINK_SERVICE_CODES` (now `PUBLIC,MERCURY,XARA,DATA2G,AETHER,MODEM73,IONHF,VARDEFM,EMCOMM`).
+
+### Known
+- A gateway that lists one frequency twice under a modem code (e.g. `ARDOP 2000` and `VARA` under
+  `DATA2G`) now shows two identical channels of that modem. They stay 1:1 with Winlink on purpose;
+  each keeps its own string in the compat feed.
 - Dumps (`/api/v1/dumps/latest.json`, `.geojson`, `.csv`) take `?serviceCode=` and `?source=openrms|winlink`,
   with the same unlisted-code rules as `/api/v1/gateways` (named only, rate-limited, never cached
   publicly). Unfiltered dumps are unchanged.

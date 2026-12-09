@@ -38,6 +38,13 @@ check "unclaimed: its callsign holder's key gets 404" 404 "$(code -H "$(k $HW)" 
 BEFORE=$(feed | md5sum | cut -c1-12); CHBEFORE=$(curl -s $B/api/v1/gateways/$WLAID | jq -c '[.channels[]|[.frequencyHz,.modem,.serviceCode]]')
 check "claim" 200 "$(code -H @$T/BCW -X POST $B/api/v1/me/gateways/$WLAID/claim)"
 check "claimer's key: 200, frequency on the listed channel" "true/0" "$(hb $HW $WLAID "{\"currentFrequencyHz\":$((WLAF - 1500)),\"mode\":\"PKTUSB\",\"software\":\"openrms-beacon 0.1\"}" | jq -r '"\(.ok)/\(.warnings|length)"')"
+RW=$(key BCW gateways:read); RN=$(key N0BCN gateways:read)
+MINE=$(curl -s -H "$(k $RW)" $B/api/v1/me/gateways)
+check "/me/gateways (read key): claimed Winlink row, source winlink, channels read-only" "winlink/true" "$(echo "$MINE" | jq -r --arg id "$WLAID" '.gateways[]|select(.id==$id)|"\(.source)/\(.channelsReadOnly)"')"
+check "that id takes the claimer's heartbeat" 200 "$(code -H "$(k $HW)" "${J[@]}" -X POST $B/api/v1/gateways/$(echo "$MINE" | jq -r --arg c "$WLA" '.gateways[]|select(.callsign==$c)|.id')/heartbeat -d "{\"currentFrequencyHz\":$((WLAF - 1500)),\"mode\":\"PKTUSB\"}")"
+check "another account's /me/gateways doesn't list it" "0" "$(curl -s -H "$(k $RN)" $B/api/v1/me/gateways | jq --arg id "$WLAID" '[.gateways[]|select(.id==$id)]|length')"
+check "openRMS rows unchanged: first, source openrms, channels editable" "N0BCN-10/openrms/false" "$(curl -s -H "$(k $RN)" $B/api/v1/me/gateways | jq -r '.gateways[0]|"\(.callsign)/\(.source)/\(.channelsReadOnly)"')"
+check "sign-in sees the same list" "$(echo "$MINE" | jq -c '[.gateways[].id]')" "$(curl -s -H @$T/BCW $B/api/v1/me/gateways | jq -c '[.gateways[].id]')"
 check "another user's key: 404" 404 "$(code -H "$(k $H)" "${J[@]}" -X POST $B/api/v1/gateways/$WLAID/heartbeat -d '{}')"
 check "claimer's key on an unclaimed listing: 404" 404 "$(code -H "$(k $HW)" "${J[@]}" -X POST $B/api/v1/gateways/$WLUID/heartbeat -d '{}')"
 R=$(curl -s $B/api/v1/gateways/$WLAID)

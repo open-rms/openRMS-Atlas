@@ -141,17 +141,23 @@ ownerRoutes.post("/me/gateways/:id/release", async (c) => {
   return c.json({ ok: true });
 });
 
-/** The caller's own listings and their clubs' listings. */
+/**
+ * The caller's own and its clubs' listings, then the Winlink listings it (or a club) has claimed,
+ * so gateway software with a gateways:read key can find the id to heartbeat. A claimed Winlink row
+ * replaced by a verified owner listing of the same callsign is not repeated (loadDirectory).
+ */
 ownerRoutes.get("/me/gateways", async (c) => {
   const v = c.get("viewer");
   const clubIds = (await managedCallsigns(v)).map((m) => m.clubId).filter((x): x is string => !!x);
   const { rows } = await q<{ id: string }>(
-    `SELECT id FROM gateway WHERE source = 'openrms'
+    `SELECT id FROM gateway WHERE (source = 'openrms' OR (source = 'winlink' AND removed_at IS NULL))
         AND ((owner_club_id IS NULL AND owner_sub = $1) OR owner_club_id = ANY($2))`,
     [v.sub, clubIds],
   );
   const ids = new Set(rows.map((r) => r.id));
-  return c.json({ gateways: (await loadDirectory()).filter((g) => ids.has(g.id)) });
+  const mine = (await loadDirectory()).filter((g) => ids.has(g.id));
+  const rank = (g: { source: string }) => (g.source === "openrms" ? 0 : 1);
+  return c.json({ gateways: mine.sort((a, b) => rank(a) - rank(b)).map((g) => ({ ...g, channelsReadOnly: g.source === "winlink" })) });
 });
 
 async function writeChannels(cl: PoolClient, gatewayId: string, input: GatewayInput) {

@@ -17,8 +17,13 @@ Notable changes to the Atlas API and feeds. The contract lives in openRMS-Spec `
   differs; each channel is sent whole (a field left out takes its default). Nothing else on the
   gateway changes and `confirmedAt` is not set. Idempotent. Up to 64. A claimed Winlink listing gets
   409: Winlink owns its channels.
+- `GET /api/v1/me/gateways` also lists the caller's (or its clubs') claimed Winlink listings, after
+  its openRMS listings, so a `gateways:read` key can find the id to heartbeat. Each item gains
+  `channelsReadOnly` (true for `source: winlink`).
 
 ### Contract notes for API clients
+- `GET /api/v1/me/gateways`: may now include `source: winlink` rows. A client that writes every
+  row back with PUT must skip those (`channelsReadOnly: true`); PUT would answer 404.
 - Heartbeat response: new `warnings` array (additive).
 - `/api/v1/gateways`: Winlink rows may now carry a non-empty `live` and a `lastHeartbeatAt` (before,
   always `{}` and null). Treat both as optional, as the Spec types them.

@@ -4,6 +4,23 @@ Notable changes to the Atlas API and feeds. The contract lives in openRMS-Spec `
 
 ## Unreleased
 
+### Added (gateway software, e.g. openrms-beacon)
+- Heartbeats on claimed Winlink listings, from the claimer's (or its club's) key. Only `live`,
+  `software` and `lastHeartbeatAt` change; `status` and `lastSeenAt` stay Winlink-derived, and the
+  compat feed is unchanged. Unclaimed or someone else's listing: 404. Releasing a claim (or the
+  account/club going away) clears `live` and `lastHeartbeatAt` with the other claim details.
+- Heartbeat fields `mode` (rig mode, e.g. `PKTUSB`) and `detected` (`[{modem, confirmed}]`, up to 16),
+  stored in `live`. The response adds `warnings`: `frequency_unlisted` (more than 3 kHz from every
+  channel), `modem_unlisted`. Warnings never fail a heartbeat.
+
+### Contract notes for API clients
+- Heartbeat response: new `warnings` array (additive).
+- `/api/v1/gateways`: Winlink rows may now carry a non-empty `live` and a `lastHeartbeatAt` (before,
+  always `{}` and null). Treat both as optional, as the Spec types them.
+- Winlink-compatible feed (Pat, Winlink Express readers): no change. `scripts/beacon-smoke.sh` checks
+  a claimed, heartbeating row is byte-identical in the feed.
+- One 120/hour heartbeat limit per key, whichever kind of listing it heartbeats.
+
 ### Changed (behavior)
 - Winlink import: the service code names the modem. Channels under `MERCURY`, `XARA`, `DATA2G`, `AETHER`,
   `MODEM73`, `IONHF` or `VARDEFM` are stored as that modem whatever their `SupportedModes` says

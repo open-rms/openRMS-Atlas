@@ -77,6 +77,9 @@ export const heartbeatInput = z
     currentFrequencyHz: z.number().int().positive().nullish(),
     currentModem: z.enum(MODEM_IDS).nullish(),
     busy: z.boolean().optional(),
+    // Rig mode as rigctld `m` reports it (PKTUSB, USB, FM…).
+    mode: text(16).nullish(),
+    detected: z.array(z.object({ modem: z.enum(MODEM_IDS), confirmed: z.boolean() })).max(16).optional(),
     software: text(100).nullish(),
   })
   .default({});

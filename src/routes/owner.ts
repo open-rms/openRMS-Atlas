@@ -10,6 +10,7 @@ import { canManageGateway, managedCallsigns, type ManagedCallsign } from "../lib
 import { optionalViewer, requireKey, requireSignedIn, requireViewer, type Viewer, type ViewerVars } from "../lib/identity.js";
 import { accountsKeys, keysConfigured, keysManageUrl, type KeyScope } from "../lib/apikeys.js";
 import { can, permissionsOf, roleOf } from "../rbac.js";
+import { heartbeatWarnings } from "../lib/heartbeat.js";
 import { claimDetailsInput, gatewayInput, heartbeatInput, type GatewayInput } from "./validation.js";
 
 export const ownerRoutes = new Hono<ViewerVars>();
@@ -130,7 +131,7 @@ ownerRoutes.post("/me/gateways/:id/release", async (c) => {
   const g = await winlinkRow(c.req.param("id"));
   if (!(await claimedByCaller(v, g))) return c.json({ error: "not found" }, 404);
   await q(
-    `UPDATE gateway SET owner_sub = NULL, owner_club_id = NULL, claimed_at = NULL, owner_comments = '', software = NULL, emcomm = '{}'::jsonb
+    `UPDATE gateway SET owner_sub = NULL, owner_club_id = NULL, claimed_at = NULL, owner_comments = '', software = NULL, live = '{}'::jsonb, last_heartbeat_at = NULL, emcomm = '{}'::jsonb
       WHERE id = $1`,
     [g.id],
   );
@@ -280,19 +281,29 @@ ownerRoutes.post("/gateways/:id/report", requireSignedIn, async (c) => {
 /**
  * Heartbeat from gateway software, with an Accounts API key holding `heartbeat`
  * (Authorization: Bearer ormk_…, or x-api-key). The key's owner must be able to manage the
- * gateway (own listing, or a member of its club).
+ * gateway (own listing, or a member of its club). A claimed Winlink listing takes heartbeats from
+ * its claimer too: only live, software and last_heartbeat_at change; its status stays Winlink's
+ * (computeStatus), so the compat feed never moves (winlink-compat.md).
  */
 ownerRoutes.post("/gateways/:id/heartbeat", requireKey("heartbeat"), async (c) => {
-  const { rows } = await q(`SELECT id, owner_sub, owner_club_id FROM gateway WHERE id = $1 AND source = 'openrms'`, [c.req.param("id")]);
+  const { rows } = await q(
+    `SELECT id, owner_sub, owner_club_id FROM gateway WHERE id = $1
+        AND (source = 'openrms' OR (source = 'winlink' AND removed_at IS NULL AND (owner_sub IS NOT NULL OR owner_club_id IS NOT NULL)))`,
+    [c.req.param("id")],
+  );
   const g = rows[0];
   if (!g || !(await canManageGateway({ sub: c.get("viewer").sub }, g))) return c.json({ error: "not found" }, 404);
   const parsed = heartbeatInput.safeParse(await c.req.json().catch(() => ({})));
   if (!parsed.success) return c.json({ error: "invalid heartbeat", issues: parsed.error.issues }, 400);
   const hb = parsed.data;
-  await q(
-    `UPDATE gateway SET last_heartbeat_at = now(), live = $2, software = COALESCE($3, software) WHERE id = $1`,
-    [g.id, JSON.stringify({ currentFrequencyHz: hb.currentFrequencyHz ?? null, currentModem: hb.currentModem ?? null, busy: hb.busy ?? null }), hb.software ?? null],
-  );
+  const live = {
+    currentFrequencyHz: hb.currentFrequencyHz ?? null, currentModem: hb.currentModem ?? null, busy: hb.busy ?? null,
+    mode: hb.mode ?? null, detected: hb.detected ?? [],
+  };
+  await q(`UPDATE gateway SET last_heartbeat_at = now(), live = $2, software = COALESCE($3, software) WHERE id = $1`, [
+    g.id, JSON.stringify(live), hb.software ?? null,
+  ]);
+  const channels = await q<{ frequency_hz: number; modem: string }>(`SELECT frequency_hz, modem FROM channel WHERE gateway_id = $1`, [g.id]);
   invalidateDirectory();
-  return c.json({ ok: true, at: new Date().toISOString() });
+  return c.json({ ok: true, at: new Date().toISOString(), warnings: heartbeatWarnings(hb, channels.rows) });
 });

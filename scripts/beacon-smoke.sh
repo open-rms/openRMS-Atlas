@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# Gateway software such as openrms-beacon: heartbeats on own and claimed Winlink listings (live,
+# mode, detected, warnings), the shared 120/h key limit, and that the compat feed never changes.
+set -uo pipefail
+cd "$(dirname "$0")/.."
+. scripts/lib.sh
+# Two Winlink listings under different base callsigns: one to claim, one left unclaimed.
+read -r WLA WLU <<<"$(psql "$DB" -Atc "SELECT string_agg(callsign, ' ') FROM (SELECT DISTINCT ON (base_callsign) callsign FROM gateway WHERE source='winlink' AND removed_at IS NULL AND callsign LIKE '%-%' AND owner_sub IS NULL AND owner_club_id IS NULL ORDER BY base_callsign, callsign OFFSET 10 LIMIT 2) x")"
+WLABASE=${WLA%%-*}
+forget N0BCN BCW
+psql "$DB" -qc "DELETE FROM gateway WHERE source='openrms' AND base_callsign IN ('N0BCN','$WLABASE')" >/dev/null
+as N0BCN N0BCN; as BCW "$WLABASE"
+k() { printf 'Authorization: Bearer %s' "$1"; }
+hb() { curl -s -H "$(k "$1")" "${J[@]}" -X POST $B/api/v1/gateways/$2/heartbeat -d "${3:-{\}}"; }
+WLAID=$(psql "$DB" -Atc "SELECT id FROM gateway WHERE source='winlink' AND callsign='$WLA'")
+WLUID=$(psql "$DB" -Atc "SELECT id FROM gateway WHERE source='winlink' AND callsign='$WLU'")
+WLAF=$(psql "$DB" -Atc "SELECT frequency_hz FROM channel WHERE gateway_id='$WLAID' ORDER BY frequency_hz LIMIT 1")
+CODES=$(psql "$DB" -Atc "SELECT string_agg(DISTINCT service_code, ',') FROM channel WHERE gateway_id='$WLAID'")
+feed() { curl -s "$B/gateway/status.json?extensions=1&HistoryHours=720&ServiceCodes=$CODES" | jq -c --arg c "$WLA" '.Gateways[]|select(.Callsign==$c)'; }
+GW=$(curl -s -H @$T/N0BCN "${J[@]}" -X POST $B/api/v1/me/gateways -d '{"callsign":"N0BCN-10","gridsquare":"DN16","channels":[{"frequencyKhz":7103.5,"modem":"vara-hf","variant":"2300"}]}' | jq -r .id)
+H=$(key N0BCN heartbeat); HW=$(key BCW heartbeat)
+
+say "openRMS listing: heartbeat as before, plus live fields and warnings"
+check "old-style empty heartbeat: ok, no warnings" "true/0" "$(hb $H $GW | jq -r '"\(.ok)/\(.warnings|length)"')"
+check "status online" online "$(curl -s $B/api/v1/gateways/$GW | jq -r .status)"
+check "dial 1.5 kHz below the channel: no warning" 0 "$(hb $H $GW '{"currentFrequencyHz":7102000,"currentModem":"vara-hf","mode":"PKTUSB","busy":false,"detected":[{"modem":"vara-hf","confirmed":true},{"modem":"ardop","confirmed":false}]}' | jq '.warnings|length')"
+check "live stored" "7102000/vara-hf/PKTUSB/false/vara-hf:true,ardop:false" "$(curl -s $B/api/v1/gateways/$GW | jq -r '.live|"\(.currentFrequencyHz)/\(.currentModem)/\(.mode)/\(.busy)/\([.detected[]|"\(.modem):\(.confirmed)"]|join(","))"')"
+check "off-channel frequency and modem: warnings, still 200" "frequency_unlisted,modem_unlisted/200" "$(hb $H $GW '{"currentFrequencyHz":14105000,"currentModem":"ardop"}' | jq -r '.warnings|join(",")')/$(code -H "$(k $H)" "${J[@]}" -X POST $B/api/v1/gateways/$GW/heartbeat -d '{}')"
+check "an unknown detected modem: 400" 400 "$(code -H "$(k $H)" "${J[@]}" -X POST $B/api/v1/gateways/$GW/heartbeat -d '{"detected":[{"modem":"nope","confirmed":true}]}')"
+check "the next heartbeat replaces live whole" "null/[]" "$(curl -s $B/api/v1/gateways/$GW | jq -c '[.live.mode, .live.detected]' | jq -r '"\(.[0])/\(.[1]|tojson)"')"
+
+say "claimed Winlink listing ($WLA)"
+check "unclaimed: its callsign holder's key gets 404" 404 "$(code -H "$(k $HW)" "${J[@]}" -X POST $B/api/v1/gateways/$WLAID/heartbeat -d '{}')"
+BEFORE=$(feed | md5sum | cut -c1-12); CHBEFORE=$(curl -s $B/api/v1/gateways/$WLAID | jq -c '[.channels[]|[.frequencyHz,.modem,.serviceCode]]')
+check "claim" 200 "$(code -H @$T/BCW -X POST $B/api/v1/me/gateways/$WLAID/claim)"
+check "claimer's key: 200, frequency on the listed channel" "true/0" "$(hb $HW $WLAID "{\"currentFrequencyHz\":$((WLAF - 1500)),\"mode\":\"PKTUSB\",\"software\":\"openrms-beacon 0.1\"}" | jq -r '"\(.ok)/\(.warnings|length)"')"
+check "another user's key: 404" 404 "$(code -H "$(k $H)" "${J[@]}" -X POST $B/api/v1/gateways/$WLAID/heartbeat -d '{}')"
+check "claimer's key on an unclaimed listing: 404" 404 "$(code -H "$(k $HW)" "${J[@]}" -X POST $B/api/v1/gateways/$WLUID/heartbeat -d '{}')"
+R=$(curl -s $B/api/v1/gateways/$WLAID)
+check "live, software and lastHeartbeatAt recorded" "PKTUSB/openrms-beacon 0.1/true" "$(echo "$R" | jq -r '"\(.live.mode)/\(.software)/\(.lastHeartbeatAt != null)"')"
+check "status still Winlink-derived" "$(psql "$DB" -Atc "SELECT CASE WHEN winlink_last_status > now() - interval '3 hours' THEN 'online' WHEN winlink_last_status > now() - interval '48 hours' THEN 'stale' ELSE 'offline' END FROM gateway WHERE id='$WLAID'")" "$(echo "$R" | jq -r .status)"
+check "compat feed row byte-identical after claim + heartbeat" "$BEFORE" "$(feed | md5sum | cut -c1-12)"
+check "feed carries no live data" 0 "$(feed | grep -c 'PKTUSB\|openrms-beacon\|currentFrequency')"
+check "API channels unchanged (Winlink's)" "$CHBEFORE" "$(echo "$R" | jq -c '[.channels[]|[.frequencyHz,.modem,.serviceCode]]')"
+
+say "one 120/hour limit per key across both kinds of listing"
+RL=$(key BCW heartbeat)
+check "first on the openRMS-style path" 404 "$(code -H "$(k $RL)" -X POST $B/api/v1/gateways/$GW/heartbeat)"
+for i in $(seq 1 118); do curl -s -o /dev/null -H "$(k $RL)" -X POST $B/api/v1/gateways/$WLAID/heartbeat; done
+check "120th (claimed Winlink) still accepted" 200 "$(code -H "$(k $RL)" -X POST $B/api/v1/gateways/$WLAID/heartbeat)"
+check "121st in the hour: 429" 429 "$(code -H "$(k $RL)" -X POST $B/api/v1/gateways/$WLAID/heartbeat)"
+check "another key is unaffected" 200 "$(code -H "$(k $HW)" -X POST $B/api/v1/gateways/$WLAID/heartbeat)"
+
+say "release clears the heartbeat data"
+check "release" 200 "$(code -H @$T/BCW -X POST $B/api/v1/me/gateways/$WLAID/release)"
+check "live, software, lastHeartbeatAt cleared" "{}/null/null" "$(curl -s $B/api/v1/gateways/$WLAID | jq -c '[.live, .software, .lastHeartbeatAt]' | jq -r '"\(.[0]|tojson)/\(.[1])/\(.[2])"')"
+check "heartbeat after release: 404" 404 "$(code -H "$(k $HW)" -X POST $B/api/v1/gateways/$WLAID/heartbeat)"
+check "compat feed row still identical" "$BEFORE" "$(feed | md5sum | cut -c1-12)"
+
+forget N0BCN BCW
+finish

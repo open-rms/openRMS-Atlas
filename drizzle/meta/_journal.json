@@ -64,6 +64,13 @@
       "when": 1796833541883,
       "tag": "0008_aether_service_code",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796835239911,
+      "tag": "0009_modem_service_codes",
+      "breakpoints": true
     }
   ]
 }

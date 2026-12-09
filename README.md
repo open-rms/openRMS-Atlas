@@ -111,7 +111,7 @@ expected.
   claims, and pseudonymises its staff audit trail (identity.md §4c; Accounts revokes the keys).
 - The Winlink import refuses a response that is empty or less than half the previous run
   (`pnpm cli import-winlink --force` overrides).
-- Compat feed: Mercury, XARA, Data2G and Aether HF appear as `VARA` under service codes `MERCURY`, `XARA`, `DATA2G` and `AETHER` (never `PUBLIC`). The Winlink import requests those codes too.
+- Compat feed: Mercury, XARA, Data2G, Aether HF, ION HF and VardeFM appear as `VARA` under service codes `MERCURY`, `XARA`, `DATA2G`, `AETHER`, `IONHF` and `VARDEFM`, and modem73 as `Packet 2400` under `MODEM73` (never `PUBLIC`). The Winlink import requests those codes too.
   Modes no client can dial yet (modem73, ION HF, FreeDATA) are left out. `SupportedModes` is never empty.
 - Custom service codes: sysops can list a channel under any code (main code plus up to 8 extra).
   New codes start **unlisted**: never enumerated (chips, stats, dumps, code lists) and matched

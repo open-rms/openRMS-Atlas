@@ -12,7 +12,7 @@ as N0SCA N0SCA; as N0SCS N0SCS '{"role":"admin"}'; as N0SCM N0SCM '{"role":"mode
 
 say "sysops add custom codes"
 check "invalid code refused" 400 "$(code -H @$T/N0SCA "${J[@]}" -X POST $B/api/v1/me/gateways -d '{"callsign":"N0SCA-10","gridsquare":"DN16","channels":[{"frequencyKhz":3590,"modem":"ardop","serviceCode":"MY-GRP"}]}')"
-G1=$(curl -s -H @$T/N0SCA "${J[@]}" -X POST $B/api/v1/me/gateways -d '{"callsign":"N0SCA-10","gridsquare":"DN16","channels":[{"frequencyKhz":3590,"modem":"ardop","variant":"2000","extraServiceCodes":["zzgrp1"]}]}' | jq -r .id)
+G1=$(curl -s -H @$T/N0SCA "${J[@]}" -X POST $B/api/v1/me/gateways -d '{"callsign":"N0SCA-10","gridsquare":"DN16ra","latitude":46.73,"longitude":-117.0,"channels":[{"frequencyKhz":3590,"modem":"ardop","variant":"2000","extraServiceCodes":["zzgrp1"]}]}' | jq -r .id)
 G2=$(curl -s -H @$T/N0SCA "${J[@]}" -X POST $B/api/v1/me/gateways -d '{"callsign":"N0SCA-11","gridsquare":"DN16","channels":[{"frequencyKhz":7101.5,"modem":"ardop","variant":"500","serviceCode":"ZZGRP1"}]}' | jq -r .id)
 check "both gateways created" true "$([ ${#G1} = 36 ] && [ ${#G2} = 36 ] && echo true)"
 check "new code registered as unlisted" unlisted "$(psql "$DB" -Atc "SELECT visibility FROM service_code WHERE code='ZZGRP1'")"
@@ -40,7 +40,9 @@ say "dumps: filter by service code and source"
 check "JSON dump ?serviceCode=ZZGRP1: only those, with their visible codes" "N0SCA-10:PUBLIC ZZGRP1,N0SCA-11:ZZGRP1" "$(curl -s "$B/api/v1/dumps/latest.json?serviceCode=ZZGRP1" | jq -r '[.gateways[]|"\(.callsign):\([.channels[].serviceCodes[]]|unique|join(" "))"]|sort|join(",")')"
 check "...not cached publicly" "private, no-store" "$(curl -s -D - -o /dev/null "$B/api/v1/dumps/latest.csv?serviceCodes=ZZGRP1" | tr -d '\r' | awk -F': ' 'tolower($1)=="cache-control"{print $2}')"
 check "CSV dump ?serviceCodes=ZZGRP1: 2 rows" 2 "$(curl -s "$B/api/v1/dumps/latest.csv?serviceCodes=ZZGRP1" | grep -c ZZGRP1)"
-check "GeoJSON dump ?source=openrms: every openrms point, nothing else" "$(curl -s $B/api/v1/dumps/latest.geojson | jq '[.features[]|select(.properties.source=="openrms")]|length')/0" "$(curl -s "$B/api/v1/dumps/latest.geojson?source=openrms" | jq -r '"\(.features|length)/\([.features[]|select(.properties.source!="openrms")]|length)"')"
+check "GeoJSON dump ?source=openrms: positioned N0SCA-10 in, nothing else" "true/0" "$(curl -s "$B/api/v1/dumps/latest.geojson?source=openrms" | jq -r '"\(any(.features[]; .properties.callsign=="N0SCA-10"))/\([.features[]|select(.properties.source!="openrms")]|length)"')"
+check "...?source=winlink leaves it out" false "$(curl -s "$B/api/v1/dumps/latest.geojson?source=winlink" | jq -r 'any(.features[]; .properties.callsign=="N0SCA-10")')"
+check "...?serviceCode=ZZGRP1 finds it at its position" "-117,46.73" "$(curl -s "$B/api/v1/dumps/latest.geojson?serviceCode=ZZGRP1" | jq -r '.features[]|select(.properties.callsign=="N0SCA-10")|.geometry.coordinates|map(tostring)|join(",")')"
 check "...and source=winlink: winlink only" "true/0" "$(curl -s "$B/api/v1/dumps/latest.geojson?source=winlink" | jq -r '"\(.features|length>0)/\([.features[]|select(.properties.source!="winlink")]|length)"')"
 check "public-only filter stays publicly cacheable" "public, max-age=300" "$(curl -s -D - -o /dev/null "$B/api/v1/dumps/latest.json?serviceCode=PUBLIC" | tr -d '\r' | awk -F': ' 'tolower($1)=="cache-control"{print $2}')"
 check "unfiltered dump unchanged: unlisted code absent" 0 "$(curl -s $B/api/v1/dumps/latest.json | grep -c ZZGRP1)"

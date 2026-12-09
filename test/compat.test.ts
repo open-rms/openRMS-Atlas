@@ -103,7 +103,7 @@ describe("compat feed", () => {
     expect(pub).toEqual(["ARDOP 500"]);
     const merc = toWinlinkStatus([own], { ...query, serviceCodes: ["PUBLIC", "MERCURY"] }, fixtureNow).Gateways[0]!.GatewayChannels;
     expect(merc.map((c) => [c.SupportedModes, c.ServiceCode])).toEqual([["VARA", "MERCURY"], ["ARDOP 500", "PUBLIC"]]);
-    expect(compatChannel(own, mk("modem73"))).toBeNull();
+    expect(compatChannel(own, mk("freedata"))).toBeNull();
     const xd: GatewayView = { ...own, channels: [mk("xara"), mk("xara", { variant: "FM WIDE" }), mk("data2g", { variant: "500" }), mk("data2g")] };
     expect(toWinlinkStatus([xd], query, fixtureNow).Gateways).toEqual([]);
     const both = toWinlinkStatus([xd], { ...query, serviceCodes: ["PUBLIC", "XARA", "DATA2G"] }, fixtureNow).Gateways[0]!.GatewayChannels;
@@ -133,14 +133,41 @@ describe("compat feed", () => {
     expect(out.map((c) => [c.SupportedModes, c.Mode, c.ServiceCode])).toEqual([["VARA", 50, "XARA"], ["VARA 500", 53, "DATA2G"]]);
   });
 
+  it("the service code names the modem: every live Winlink string (2026-12-09)", () => {
+    const live: [string, string, string, string | null][] = [
+      ["ARDOP 1000", "AETHER", "aether-hf", "2300"], ["VARA 500", "AETHER", "aether-hf", "500"],
+      ["ARDOP 2000", "DATA2G", "data2g", "2400"], ["VARA 2750", "DATA2G", "data2g", "2400"], ["VARA 500", "DATA2G", "data2g", "500"],
+      ["Packet 2400", "MODEM73", "modem73", "2400"], ["VARA", "IONHF", "ion-hf", null], ["VARA", "VARDEFM", "vardefm", "NARROW"],
+      ["VARA", "MERCURY", "mercury", "2300"], ["VARA 500", "Mercury", "mercury", "500"], ["VARA", "XARA", "xara", "2300"],
+      ["ARDOP 2000", "PUBLIC", "ardop", "2000"], ["Packet 2400", "EMCOMM", "packet", "2400"], ["VARA FM WIDE", "EMCOMM", "vara-fm", "WIDE"],
+    ];
+    for (const [modes, code, modem, variant] of live) expect([modes, code, parseWinlinkModes(modes, code)]).toEqual([modes, code, { modem, variant }]);
+  });
+
+  it("modem73, ION HF and VardeFM: owner listings in the strings Pat v1.1.0 accepts; Winlink listings pass through unchanged", () => {
+    const gw = fromWinlink(fixture)[0]!;
+    const mk = (modem: any, extra: Partial<ChannelView> = {}): ChannelView => ({ ...gw.channels[0]!, winlinkSupportedModes: null, modem, variant: null, serviceCode: "PUBLIC", extraServiceCodes: [], ...extra });
+    const own: GatewayView = { ...gw, source: "openrms", channels: [mk("modem73"), mk("ion-hf"), mk("vardefm", { variant: "WIDE" }), mk("whale")] };
+    expect(toWinlinkStatus([own], query, fixtureNow).Gateways).toEqual([]); // never under PUBLIC
+    const out = toWinlinkStatus([own], { ...query, serviceCodes: ["MODEM73", "IONHF", "VARDEFM", "WHALE"] }, fixtureNow).Gateways[0]!.GatewayChannels;
+    expect(out.map((c) => [c.SupportedModes, c.Mode, c.ServiceCode])).toEqual([["Packet 2400", 9003, "MODEM73"], ["VARA", 9004, "IONHF"], ["VARA", 9009, "VARDEFM"]]);
+    // Pat v1.1.0 parity: KU0HN's "ARDOP 1000" under AETHER is stored as Aether HF but goes out exactly as Winlink lists it.
+    const wl = { ...fixture, Gateways: [{ ...fixture.Gateways[0], GatewayChannels: [{ ...fixture.Gateways[0].GatewayChannels[0], SupportedModes: "ARDOP 1000", Mode: 42, ServiceCode: "AETHER" }] }] };
+    const views = fromWinlink(wl);
+    expect(views[0]!.channels.map((c) => [c.modem, c.variant])).toEqual([["aether-hf", "2300"]]);
+    expect(toWinlinkStatus(views, { ...query, serviceCodes: ["AETHER"] }, fixtureNow).Gateways[0]!.GatewayChannels
+      .map((c) => [c.SupportedModes, c.Mode, c.ServiceCode])).toEqual([["ARDOP 1000", 42, "AETHER"]]);
+    expect(toWinlinkStatus(views, query, fixtureNow).Gateways).toEqual([]); // and never under PUBLIC
+  });
+
   it("filters by the service code the feed publishes, not the one the sysop typed", () => {
     const gw = fromWinlink(fixture)[0]!;
     const mk = (modem: any, extra: Partial<ChannelView> = {}): ChannelView => ({ ...gw.channels[0]!, winlinkSupportedModes: null, modem, variant: null, serviceCode: "PUBLIC", ...extra });
-    const own: GatewayView = { ...gw, source: "openrms", channels: [mk("mercury"), mk("xara"), mk("ardop", { variant: "500" }), mk("modem73")] };
+    const own: GatewayView = { ...gw, source: "openrms", channels: [mk("mercury"), mk("xara"), mk("ardop", { variant: "500" }), mk("freedata")] };
     expect(own.channels.map((c) => feedServiceCodes(own, c))).toEqual([["MERCURY"], ["XARA"], ["PUBLIC"], ["PUBLIC"]]);
     const only = (sc: string) => filterGateways([own], { serviceCode: sc })[0]?.g.channels.map((c) => c.modem) ?? [];
     expect(only("xara")).toEqual(["xara"]);
-    expect(only("PUBLIC")).toEqual(["ardop", "modem73"]);
+    expect(only("PUBLIC")).toEqual(["ardop", "freedata"]);
     expect(only("MERCURY,DATA2G")).toEqual(["mercury"]);
     expect(only("DATA2G")).toEqual([]);
   });

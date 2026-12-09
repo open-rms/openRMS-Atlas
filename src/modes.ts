@@ -16,6 +16,7 @@ export type ModemId =
   | "data2g"
   | "aether-hf"
   | "whale"
+  | "vardefm"
   | "modem73"
   | "ion-hf"
   | "freedata"
@@ -90,6 +91,7 @@ export const OPENRMS_MODE_CODES = {
   xara: 9006,
   "aether-hf": 9007,
   whale: 9008,
+  vardefm: 9009,
   other: 9999,
 } as const;
 
@@ -223,11 +225,14 @@ export const MODEMS: Modem[] = [
   {
     id: "modem73",
     label: "modem73",
-    variants: [],
+    variants: ["2400"],
+    defaultVariant: "2400",
     band: "any",
     homepage: "https://github.com/RFnexus/modem73",
     winlinkNative: false,
-    compat: () => null,
+    // Its own OFDM/MFSK waveform (not AX.25) behind a KISS TCP port, so Pat dials it with its packet
+    // transport. modem73 gateways list on Winlink as "Packet 2400" under MODEM73.
+    compat: (v) => ({ supportedModes: `Packet ${v ?? "2400"}`, mode: OPENRMS_MODE_CODES.modem73, serviceCode: "MODEM73" }),
   },
   {
     id: "ion-hf",
@@ -236,7 +241,21 @@ export const MODEMS: Modem[] = [
     band: "hf",
     homepage: "https://github.com/jesseforkum/ion-hf",
     winlinkNative: false,
-    compat: () => null,
+    // Its own MFSK/OFDM waveform behind a VARA-style host interface; listed as VARA under IONHF.
+    compat: () => ({ supportedModes: "VARA", mode: OPENRMS_MODE_CODES["ion-hf"], serviceCode: "IONHF" }),
+  },
+  {
+    id: "vardefm",
+    label: "VardeFM",
+    // Narrow runs on mic/speaker audio; wide needs a 9600 data port.
+    variants: ["NARROW", "WIDE"],
+    defaultVariant: "NARROW",
+    band: "vhf",
+    homepage: "https://github.com/notepid/vardeFM",
+    winlinkNative: false,
+    // FM modem with the VARA host interface (not VARA on the air). Its gateways list as plain "VARA"
+    // under VARDEFM, and Pat v1.1.0 dials that code as VARA FM, so emit exactly that.
+    compat: () => ({ supportedModes: "VARA", mode: OPENRMS_MODE_CODES.vardefm, serviceCode: "VARDEFM" }),
   },
   {
     id: "freedata",
@@ -265,9 +284,9 @@ export function getModem(id: string): Modem | undefined {
 
 /**
  * Map a Winlink SupportedModes string (plus service code) to the real modem.
- * VARA channels listed under service code MERCURY, DATA2G, XARA or AETHER are Mercury, Data2G,
- * XARA or Aether HF gateways: the convention those sysops use on Winlink today (they speak the VARA host
- * protocol, so Winlink clients dial them as VARA).
+ * The service code names the modem (Spec modes.md): a channel under MERCURY, XARA, DATA2G, AETHER,
+ * MODEM73, IONHF or VARDEFM is that modem whatever its string says (e.g. "ARDOP 1000" under AETHER).
+ * The string only gives the variant. Other codes go by the string.
  */
 export function parseWinlinkModes(
   supportedModes: string,
@@ -276,20 +295,24 @@ export function parseWinlinkModes(
   const s = supportedModes.trim();
   const code = serviceCode.trim().toUpperCase();
   const rest = (prefix: RegExp) => s.replace(prefix, "").trim() || null;
-  if (/^VARA FM/i.test(s)) {
-    const wide = /WIDE/i.test(s);
-    if (code === "XARA") return { modem: "xara", variant: wide ? "FM WIDE" : "FM NARROW" };
-    return { modem: "vara-fm", variant: wide ? "WIDE" : "NARROW" };
+  const vara = /^VARA/i.test(s);
+  const fm = /^VARA FM/i.test(s);
+  const wide = /WIDE/i.test(s);
+  const n = Number(/\d+/.exec(s)?.[0] ?? NaN); // the bandwidth or speed in the string, if any
+  switch (code) {
+    case "MERCURY": return { modem: "mercury", variant: (vara && !fm && rest(/^VARA/i)) || "2300" };
+    case "XARA":
+      if (fm) return { modem: "xara", variant: wide ? "FM WIDE" : "FM NARROW" };
+      return { modem: "xara", variant: (vara && rest(/^VARA/i)) || "2300" };
+    // Data2G and Aether variants are bandwidths; anything wider than 500 means full width.
+    case "DATA2G": return { modem: "data2g", variant: n <= 500 ? "500" : "2400" };
+    case "AETHER": return { modem: "aether-hf", variant: n <= 500 ? "500" : "2300" };
+    case "MODEM73": return { modem: "modem73", variant: /^Packet/i.test(s) ? rest(/^Packet/i) : null };
+    case "IONHF": return { modem: "ion-hf", variant: null };
+    case "VARDEFM": return { modem: "vardefm", variant: wide ? "WIDE" : "NARROW" };
   }
-  if (/^VARA/i.test(s)) {
-    const bw = rest(/^VARA/i);
-    if (code === "MERCURY") return { modem: "mercury", variant: bw ?? "2300" };
-    if (code === "XARA") return { modem: "xara", variant: bw ?? "2300" };
-    // Data2G variants are its bandwidth caps; VARA 2750 listings mean full width (2400).
-    if (code === "DATA2G") return { modem: "data2g", variant: bw === "500" ? "500" : "2400" };
-    if (code === "AETHER") return { modem: "aether-hf", variant: bw === "500" ? "500" : "2300" };
-    return { modem: "vara-hf", variant: bw ?? "2300" };
-  }
+  if (fm) return { modem: "vara-fm", variant: wide ? "WIDE" : "NARROW" };
+  if (vara) return { modem: "vara-hf", variant: rest(/^VARA/i) ?? "2300" };
   if (/^Robust Packet/i.test(s)) return { modem: "robust-packet", variant: null };
   if (/^Packet/i.test(s)) return { modem: "packet", variant: rest(/^Packet/i) };
   if (/^Pactor/i.test(s)) return { modem: "pactor", variant: rest(/^Pactor/i) };

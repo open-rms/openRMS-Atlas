@@ -5,10 +5,13 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 . scripts/lib.sh
-# Two Winlink listings under different base callsigns: one to claim, one left unclaimed.
-read -r WLA WLU <<<"$(psql "$DB" -Atc "SELECT string_agg(callsign, ' ') FROM (SELECT DISTINCT ON (base_callsign) callsign FROM gateway WHERE source='winlink' AND removed_at IS NULL AND callsign LIKE '%-%' AND owner_sub IS NULL AND owner_club_id IS NULL ORDER BY base_callsign, callsign OFFSET 10 LIMIT 2) x")"
-WLABASE=${WLA%%-*}
-forget N0BCN BCW
+# Two Winlink listings under different base callsigns: one to claim, one left unclaimed (later
+# claimed by a club). Both last reported over 3 h ago, so a heartbeat-made "online" would show.
+# The feed hash includes HoursSinceStatus: a run that straddles the hour can fail spuriously.
+read -r WLA WLU <<<"$(psql "$DB" -Atc "SELECT string_agg(callsign, ' ') FROM (SELECT DISTINCT ON (base_callsign) callsign FROM gateway WHERE source='winlink' AND removed_at IS NULL AND callsign LIKE '%-%' AND owner_sub IS NULL AND owner_club_id IS NULL AND winlink_last_status < now() - interval '3 hours' ORDER BY base_callsign, callsign OFFSET 10 LIMIT 2) x")"
+WLABASE=${WLA%%-*}; WLUBASE=${WLU%%-*}
+forget N0BCN BCW BCO BCM
+psql "$DB" -qc "DELETE FROM account_club WHERE id='club-bcw'" >/dev/null
 psql "$DB" -qc "DELETE FROM gateway WHERE source='openrms' AND base_callsign IN ('N0BCN','$WLABASE')" >/dev/null
 as N0BCN N0BCN; as BCW "$WLABASE"
 k() { printf 'Authorization: Bearer %s' "$1"; }
@@ -41,6 +44,10 @@ R=$(curl -s $B/api/v1/gateways/$WLAID)
 check "live, software and lastHeartbeatAt recorded" "PKTUSB/openrms-beacon 0.1/true" "$(echo "$R" | jq -r '"\(.live.mode)/\(.software)/\(.lastHeartbeatAt != null)"')"
 check "status still Winlink-derived" "$(psql "$DB" -Atc "SELECT CASE WHEN winlink_last_status > now() - interval '3 hours' THEN 'online' WHEN winlink_last_status > now() - interval '48 hours' THEN 'stale' ELSE 'offline' END FROM gateway WHERE id='$WLAID'")" "$(echo "$R" | jq -r .status)"
 check "compat feed row byte-identical after claim + heartbeat" "$BEFORE" "$(feed | md5sum | cut -c1-12)"
+pnpm -s cli import-winlink >/dev/null 2>&1
+check "after an hourly import: live, software, lastHeartbeatAt kept" "PKTUSB/openrms-beacon 0.1/$(echo "$R" | jq -r .lastHeartbeatAt)" "$(curl -s $B/api/v1/gateways/$WLAID | jq -r '"\(.live.mode)/\(.software)/\(.lastHeartbeatAt)"')"
+check "after an import: feed row still identical" "$BEFORE" "$(feed | md5sum | cut -c1-12)"
+check "after an import: heartbeat still matches the channel" 0 "$(hb $HW $WLAID "{\"currentFrequencyHz\":$((WLAF - 1500)),\"mode\":\"PKTUSB\"}" | jq '.warnings|length')"
 check "feed carries no live data" 0 "$(feed | grep -c 'PKTUSB\|openrms-beacon\|currentFrequency')"
 check "API channels unchanged (Winlink's)" "$CHBEFORE" "$(echo "$R" | jq -c '[.channels[]|[.frequencyHz,.modem,.serviceCode]]')"
 
@@ -80,5 +87,17 @@ check "live, software, lastHeartbeatAt cleared" "{}/null/null" "$(curl -s $B/api
 check "heartbeat after release: 404" 404 "$(code -H "$(k $HW)" -X POST $B/api/v1/gateways/$WLAID/heartbeat)"
 check "compat feed row still identical" "$BEFORE" "$(feed | md5sum | cut -c1-12)"
 
-forget N0BCN BCW
+say "club claim ($WLU): any member's key, not a removed member's"
+CL="[{\"id\":\"club-bcw\",\"callsign\":\"$WLUBASE\",\"role\":\"owner\",\"verified\":false}]"
+as BCO N0BCO "{\"clubs\":$CL}"; as BCM N0BCM "{\"clubs\":[{\"id\":\"club-bcw\",\"callsign\":\"$WLUBASE\",\"role\":\"member\",\"verified\":false}]}"
+curl -s -o /dev/null -H @$T/BCM $B/api/v1/me
+check "club owner claims it for the club" 200 "$(code -H @$T/BCO -X POST $B/api/v1/me/gateways/$WLUID/claim)"
+HM=$(key BCM heartbeat)
+check "a member's key (not the claimer): 200" 200 "$(code -H "$(k $HM)" -X POST $B/api/v1/gateways/$WLUID/heartbeat)"
+check "club.member_removed webhook" 200 "$(hook club.member_removed '{"clubId":"club-bcw","sub":"sub-BCM"}')"
+check "the removed member's key: 404" 404 "$(code -H "$(k $HM)" -X POST $B/api/v1/gateways/$WLUID/heartbeat)"
+check "club.deleted clears the claim and live" "false/{}" "$(hook club.deleted '{"id":"club-bcw"}' >/dev/null; curl -s $B/api/v1/gateways/$WLUID | jq -c '[.claimed, .live]' | jq -r '"\(.[0])/\(.[1]|tojson)"')"
+
+forget N0BCN BCW BCO BCM
+psql "$DB" -qc "DELETE FROM account_club WHERE id='club-bcw'" >/dev/null
 finish

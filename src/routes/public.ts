@@ -61,11 +61,17 @@ export function filterGateways(all: GatewayView[], p: Record<string, string | un
   return out;
 }
 
+/** Requested service codes: `serviceCode` or `serviceCodes`, each repeated or comma-separated. */
+export function requestedCodes(c: Context): string | undefined {
+  const raw = [...(c.req.queries("serviceCode") ?? []), ...(c.req.queries("serviceCodes") ?? [])].join(",");
+  return raw || undefined;
+}
+
 /**
  * The public directory for a request that may name service codes. Naming a code that isn't public
  * is rate-limited per IP, and responses never reveal whether such a code exists.
  */
-async function directoryFor(c: Context, raw: string | undefined) {
+export async function directoryFor(c: Context, raw: string | undefined) {
   const requested = parseCodes(raw);
   const hidden = nonPublic(requested, await publicServiceCodes());
   if (hidden.length) {
@@ -76,7 +82,7 @@ async function directoryFor(c: Context, raw: string | undefined) {
   return { dir: await publicDirectory(new Set(hidden)), hidden } as const;
 }
 
-function noteMisses(c: Context, hidden: string[], gateways: GatewayView[]) {
+export function noteMisses(c: Context, hidden: string[], gateways: GatewayView[]) {
   if (!hidden.length) return;
   const hit = gateways.some((g) => g.channels.some((ch) => ch.serviceCodes?.some((x) => hidden.includes(x))));
   if (!hit) recordMiss(c, hidden);
@@ -85,7 +91,7 @@ function noteMisses(c: Context, hidden: string[], gateways: GatewayView[]) {
 }
 
 publicRoutes.get("/gateways", async (c) => {
-  const p = c.req.query();
+  const p: Record<string, string | undefined> = { ...c.req.query(), serviceCode: requestedCodes(c) };
   const r = await directoryFor(c, p.serviceCode);
   if ("limited" in r) return r.limited;
   const rows = filterGateways(r.dir, p);
@@ -102,7 +108,7 @@ publicRoutes.get("/gateways", async (c) => {
 });
 
 publicRoutes.get("/gateways/:id", async (c) => {
-  const r = await directoryFor(c, c.req.query("serviceCode"));
+  const r = await directoryFor(c, requestedCodes(c));
   if ("limited" in r) return r.limited;
   const g = r.dir.find((x) => x.id === c.req.param("id") || x.callsign === c.req.param("id").toUpperCase());
   noteMisses(c, r.hidden, g ? [g] : []);

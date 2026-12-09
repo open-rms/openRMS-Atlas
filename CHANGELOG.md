@@ -5,6 +5,11 @@ Notable changes to the Atlas API and feeds. The contract lives in openRMS-Spec `
 ## Unreleased
 
 ### Added
+- Dumps (`/api/v1/dumps/latest.json`, `.geojson`, `.csv`) take `?serviceCode=` and `?source=openrms|winlink`,
+  with the same unlisted-code rules as `/api/v1/gateways` (named only, rate-limited, never cached
+  publicly). Unfiltered dumps are unchanged.
+- Parameter aliases: `/api/v1/gateways` and `/gateways/{id}` also take `serviceCodes` (repeatable); the compat
+  feed also takes `serviceCode`. Pat's `ServiceCodes` is unchanged.
 - Modems `aether-hf` (Aether HF, KK4ODA; variants 500, 2300) and `whale` (Whale modem). Aether HF
   channels appear in the compat feed as `VARA` / `VARA 500`, Mode 9007, under service code `AETHER`
   (seeded public; added to the default `WINLINK_SERVICE_CODES`, and Winlink's VARA + `AETHER`

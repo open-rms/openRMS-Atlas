@@ -33,6 +33,18 @@ check "list ?serviceCode=zzgrp1 finds both" "N0SCA-10,N0SCA-11" "$(curl -s "$B/a
 check "answer is not cached publicly" "private, no-store" "$(curl -s -D - -o /dev/null "$B/api/v1/gateways?serviceCode=ZZGRP1" | tr -d '\r' | awk -F': ' 'tolower($1)=="cache-control"{print $2}')"
 check "detail with ?serviceCode" 200 "$(code "$B/api/v1/gateways/N0SCA-11?serviceCode=ZZGRP1")"
 check "compat ServiceCodes=ZZGRP1" "ARDOP 2000|ZZGRP1,ARDOP 500|ZZGRP1" "$(curl -s -X POST $B/gateway/status.json --data 'ServiceCodes=ZZGRP1&source=openrms' | jq -r '[.Gateways[].GatewayChannels[]|"\(.SupportedModes)|\(.ServiceCode)"]|sort|join(",")')"
+check "compat alias serviceCode=ZZGRP1" 2 "$(curl -s "$B/gateway/status.json?serviceCode=ZZGRP1&source=openrms" | jq '[.Gateways[].GatewayChannels[]]|length')"
+check "list alias ?serviceCodes=ZZGRP1 (repeatable)" "N0SCA-10,N0SCA-11" "$(curl -s "$B/api/v1/gateways?serviceCodes=PUBLIC&serviceCodes=ZZGRP1&source=openrms" | jq -r '[.gateways[]|select(.callsign|startswith("N0SCA"))|.callsign]|sort|join(",")')"
+
+say "dumps: filter by service code and source"
+check "JSON dump ?serviceCode=ZZGRP1: only those, with their visible codes" "N0SCA-10:PUBLIC ZZGRP1,N0SCA-11:ZZGRP1" "$(curl -s "$B/api/v1/dumps/latest.json?serviceCode=ZZGRP1" | jq -r '[.gateways[]|"\(.callsign):\([.channels[].serviceCodes[]]|unique|join(" "))"]|sort|join(",")')"
+check "...not cached publicly" "private, no-store" "$(curl -s -D - -o /dev/null "$B/api/v1/dumps/latest.csv?serviceCodes=ZZGRP1" | tr -d '\r' | awk -F': ' 'tolower($1)=="cache-control"{print $2}')"
+check "CSV dump ?serviceCodes=ZZGRP1: 2 rows" 2 "$(curl -s "$B/api/v1/dumps/latest.csv?serviceCodes=ZZGRP1" | grep -c ZZGRP1)"
+check "GeoJSON dump ?source=openrms: every openrms point, nothing else" "$(curl -s $B/api/v1/dumps/latest.geojson | jq '[.features[]|select(.properties.source=="openrms")]|length')/0" "$(curl -s "$B/api/v1/dumps/latest.geojson?source=openrms" | jq -r '"\(.features|length)/\([.features[]|select(.properties.source!="openrms")]|length)"')"
+check "...and source=winlink: winlink only" "true/0" "$(curl -s "$B/api/v1/dumps/latest.geojson?source=winlink" | jq -r '"\(.features|length>0)/\([.features[]|select(.properties.source!="winlink")]|length)"')"
+check "public-only filter stays publicly cacheable" "public, max-age=300" "$(curl -s -D - -o /dev/null "$B/api/v1/dumps/latest.json?serviceCode=PUBLIC" | tr -d '\r' | awk -F': ' 'tolower($1)=="cache-control"{print $2}')"
+check "unfiltered dump unchanged: unlisted code absent" 0 "$(curl -s $B/api/v1/dumps/latest.json | grep -c ZZGRP1)"
+check "dump: more than 5 non-public codes: 400" 400 "$(code "$B/api/v1/dumps/latest.json?serviceCode=ZZA,ZZB,ZZC,ZZD,ZZE,ZZF")"
 psql "$DB" -qc "INSERT INTO service_code (code) VALUES ('ZZGRP2')" >/dev/null
 check "more than 5 non-public codes in one request: 400" 400 "$(code "$B/api/v1/gateways?serviceCode=ZZA,ZZB,ZZC,ZZD,ZZE,ZZF")"
 check "same in the compat feed" 400 "$(code -X POST $B/gateway/status.json --data 'ServiceCodes=ZZA,ZZB,ZZC,ZZD,ZZE,ZZF')"

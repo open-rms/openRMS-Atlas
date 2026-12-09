@@ -28,8 +28,8 @@ async function params(c: Context): Promise<Record<string, string[]>> {
 
 async function feed(c: Context, asFile: boolean) {
   const p = await params(c);
-  // ServiceCodes may be repeated (Pat) or comma-separated; "key" is accepted and ignored.
-  const serviceCodes = [...parseCodes(p.servicecodes)];
+  // ServiceCodes may be repeated (Pat) or comma-separated; serviceCode is an alias; "key" is accepted and ignored.
+  const serviceCodes = [...parseCodes([...(p.servicecodes ?? []), ...(p.servicecode ?? [])])];
   // An unlisted code is served only when asked for by name; asking is rate-limited per IP.
   const hidden = nonPublic(new Set(serviceCodes), await publicServiceCodes());
   if (hidden.length) {

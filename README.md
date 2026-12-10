@@ -35,7 +35,10 @@ scripts/watch-b-smoke.sh      # sightings, heardOnAir, contributors (17)
 scripts/watch-c-smoke.sh      # events, live stream, client-callsign privacy (15)
 scripts/watch-d-smoke.sh      # linking a watch:ingest key to a watcher (13)
 scripts/deletion-smoke.sh     # account deletion: deleted, kept, pseudonymised (15)
-scripts/servicecode-smoke.sh  # custom service codes, unlisted visibility, staff promotion, search demand (34)
+scripts/servicecode-smoke.sh  # custom service codes, unlisted visibility, staff promotion, search demand (46)
+scripts/beacon-smoke.sh       # gateway software: heartbeats on claimed listings, warnings, channel sync (51)
+scripts/state-smoke.sh        # declared state: access, expiry, audit, compat feed (61)
+scripts/import-order-smoke.sh # two imports give identical feed bytes (3)
 ```
 
 `.env.example` imports a bundled sample (`fixtures/`) for development. It is synthetic: the
@@ -65,7 +68,9 @@ expected.
 | `POST /api/v1/hooks/accounts` | Accounts webhooks (signed), keeping the local account cache current |
 | `GET /api/v1/watch/callsigns` | every listed callsign with its Mercury CRC16 and all Mercury dial frequencies (ETag) |
 | `/api/v1/me/claimable`, `/api/v1/me/gateways/{id}/claim\|details\|release` | claim a Winlink listing under your callsign and add comments, software, emcomm readiness |
-| `POST /api/v1/gateways/{id}/heartbeat` | gateway software, API key with `heartbeat` |
+| `POST /api/v1/gateways/{id}/heartbeat` | gateway software, API key with `heartbeat`; [openRMS Beacon](https://atlas.openrms.dev/beacon) (preview) is the reference client |
+| `PUT /api/v1/me/gateways/{id}/channels` | gateway software syncs a listing's channels (merge by frequency, modem, variant) |
+| `PUT\|DELETE /api/v1/me/gateways/{id}/state` | the sysop declares the gateway down for repair or offline, with a note and an end time |
 | `/api/v1/admin/*` | staff (role from the token): hide listings, reports, imports, watchers, settings, opt-outs, audit log |
 | `/docs` | Swagger UI |
 
